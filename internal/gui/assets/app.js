@@ -377,7 +377,7 @@ function renderOverview(s) {
   $("t-req").textContent = String(td.requests);
   $("t-cache").textContent = td.input > 0 ? t("cacheHit.today", { p: hitRate(td.cachedInput, td.input) }) : "";
   $("unpriced").hidden = !td.unpriced;
-  $("unpriced").textContent = t("unpriced", { n: td.unpriced });
+  $("unpriced").textContent = t("priceReview.unpricedButton", { n: td.unpriced });
   $("pending").hidden = !s.pending;
   $("pending").textContent = t("pending", { n: s.pending || 0 });
   renderTodayRows(td);
@@ -997,6 +997,8 @@ function renderStats() {
   if (!v) return;
   $("s-tokens").textContent = tokens(v.input + v.output);
   $("s-cost").textContent = usd(v.costMicro);
+  $("stats-unpriced").hidden = !v.unpriced;
+  $("stats-unpriced").textContent = t("priceReview.unpricedButton", { n: v.unpriced });
   $("s-req").textContent = v.requests.toLocaleString();
   $("s-avg").textContent = speed(v.avgSpeed);
   const pv = v.prev;
@@ -1484,9 +1486,13 @@ function patchNested(key, patch) {
   changeSetting({ [key]: { ...cur, ...patch } });
 }
 
-async function post(url, body) {
-  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
-  if (!r.ok) throw new Error(await r.text());
+async function post(url, body, signal) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), signal });
+  if (!r.ok) {
+    const error = new Error(await r.text());
+    error.status = r.status;
+    throw error;
+  }
   return r.status === 204 ? null : r.json();
 }
 
@@ -1645,10 +1651,17 @@ $("set-status-auto").addEventListener("change", async (e) => {
 });
 let priceSyncing = false;
 let historyRepricing = false;
+let pricePreviewController = null;
+let priceReview = null;
 function renderPriceActions() {
+  const reviewing = pricePreviewController !== null;
+  const unavailable = priceSyncing || historyRepricing || !snap?.ready;
   $("price-sync-now").disabled = priceSyncing || historyRepricing;
-  $("price-reprice").disabled = priceSyncing || historyRepricing || !snap?.ready;
-  $("price-reprice-months").disabled = historyRepricing;
+  $("price-reprice").disabled = unavailable;
+  $("price-reprice-months").disabled = reviewing || historyRepricing;
+  $("price-review-preview").disabled = reviewing || unavailable;
+  $("price-review-confirm").disabled = reviewing || unavailable || !priceReview?.id;
+  $("price-review-close").disabled = historyRepricing;
 }
 $("set-price-sync").addEventListener("change", (e) => changeSetting({ priceSync: e.target.checked }));
 $("price-sync-now").addEventListener("click", async () => {
@@ -1666,24 +1679,111 @@ $("price-sync-now").addEventListener("click", async () => {
   priceSyncing = false;
   renderPriceActions();
 });
-$("price-reprice").addEventListener("click", async () => {
-  if (historyRepricing || priceSyncing || !snap?.ready) return;
-  const status = $("price-reprice-status");
-  historyRepricing = true;
+const priceDialog = $("price-review");
+const priceStatus = $("price-review-status");
+
+function reviewItem(title, meta, reason) {
+  const item = el("li");
+  item.append(el("b", "", title), el("p", "price-review-note", meta), el("p", "", reason));
+  return item;
+}
+
+function showPriceReview(review) {
+  $("price-review-dates").textContent = `${review.from} – ${review.through}`;
+  const money = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code, maximumFractionDigits: 6 });
+  const format = (micro) => money.format(micro * CUR.rate / 1e6);
+  $("price-review-before").textContent = format(review.beforeCostMicro);
+  $("price-review-after").textContent = format(review.afterCostMicro);
+  const diff = review.afterCostMicro - review.beforeCostMicro;
+  $("price-review-delta").textContent = (diff > 0 ? "+" : "") + format(diff);
+  $("price-review-summary").textContent = t("priceReview.summary", review);
+
+  const unpriced = review.unpriced || [];
+  $("price-review-unpriced-empty").hidden = unpriced.length > 0;
+  $("price-review-unpriced").replaceChildren(...unpriced.map((issue) => reviewItem(
+    `${issue.model} · ${label(issue.source)}`,
+    t("priceReview.issueMeta", issue),
+    issue.detail || t("priceReview.reason." + issue.reason),
+  )));
+  const skips = review.skips || [];
+  $("price-review-skip-section").hidden = skips.length === 0;
+  $("price-review-skips").replaceChildren(...skips.map((skip) => reviewItem(
+    label(skip.source),
+    t("priceReview.skipMeta", { date: skip.date, archived: skip.archivedRequests, replayed: skip.replayedRequests }),
+    t("priceReview.skip." + skip.reason),
+  )));
+  $("price-review-result").hidden = false;
+}
+
+async function loadPriceReview() {
+  if (pricePreviewController || historyRepricing || priceSyncing || !snap?.ready) return;
+  const controller = new AbortController();
+  pricePreviewController = controller;
+  priceReview = null;
+  $("price-review-backup").hidden = true;
+  $("price-review-backup").open = false;
+  $("price-review-result").hidden = true;
+  priceStatus.textContent = t("priceReview.reading");
   renderPriceActions();
-  delete status.dataset.tip;
-  status.textContent = t("priceReprice.running");
   try {
     const months = Number($("price-reprice-months").value);
-    const result = await post("/api/prices/reprice", { months });
-    const key = result.changed ? "changed" : result.checked ? "unchanged" : result.skipped ? "unmatched" : "empty";
-    const message = [t("priceReprice." + key, result)];
-    if (result.skipped) message.push(t("priceReprice.skipped", result));
-    status.textContent = message.join(" · ");
-    if (result.backup) tipText(status, t("priceReprice.backup", { path: result.backup }));
-    if (result.changed && prefs.tab === "stats") await refreshPeriod(true);
+    const review = await post("/api/prices/reprice/preview", { months }, controller.signal);
+    if (controller.signal.aborted) return;
+    priceReview = review;
+    showPriceReview(review);
+    priceStatus.textContent = t(review.id ? "priceReview.ready" : "priceReview.noChanges");
   } catch (err) {
-    status.textContent = t("priceReprice.failed", { error: err.message.trim() });
+    if (!controller.signal.aborted) {
+      priceStatus.textContent = err.status === 409 ? t("priceReview.stale") : t("priceReview.failed", { error: err.message.trim() });
+    }
+  } finally {
+    if (pricePreviewController === controller) pricePreviewController = null;
+    renderPriceActions();
+  }
+}
+
+for (const id of ["unpriced", "stats-unpriced", "price-reprice"]) {
+  $(id).addEventListener("click", () => {
+    if (priceDialog.open || priceSyncing || historyRepricing || !snap?.ready) return;
+    priceDialog.showModal();
+    loadPriceReview();
+  });
+}
+$("price-review-preview").addEventListener("click", loadPriceReview);
+$("price-reprice-months").addEventListener("change", () => {
+  priceReview = null;
+  $("price-review-result").hidden = true;
+  $("price-review-backup").hidden = true;
+  $("price-review-backup").open = false;
+  priceStatus.textContent = t("priceReview.rangeChanged");
+  renderPriceActions();
+});
+priceDialog.addEventListener("cancel", (event) => {
+  if (historyRepricing) event.preventDefault();
+});
+priceDialog.addEventListener("close", () => {
+  pricePreviewController?.abort();
+  pricePreviewController = null;
+  priceReview = null;
+  renderPriceActions();
+});
+$("price-review-confirm").addEventListener("click", async () => {
+  if (!priceReview?.id || historyRepricing) return;
+  const id = priceReview.id;
+  priceReview = null;
+  historyRepricing = true;
+  priceStatus.textContent = t("priceReview.writing");
+  renderPriceActions();
+  try {
+    const result = await post("/api/prices/reprice", { id });
+    priceStatus.textContent = t("priceReview.saved", result);
+    if (result.backup) {
+      $("price-review-backup-path").textContent = result.backup;
+      $("price-review-backup").hidden = false;
+    }
+    if (prefs.tab === "stats") await refreshPeriod(true);
+  } catch (err) {
+    priceStatus.textContent = err.status === 409 ? t("priceReview.stale") : t("priceReview.failed", { error: err.message.trim() });
   } finally {
     historyRepricing = false;
     renderPriceActions();

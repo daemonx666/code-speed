@@ -52,7 +52,7 @@
       </div>
       <p id="t-cache" class="muted small"></p>
       <div id="today-sources" class="share"></div>
-      <p id="unpriced" class="muted small" hidden></p>
+      <button id="unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" hidden></button>
       <p id="pending" class="muted small" hidden></p>
     </div>
 
@@ -102,7 +102,7 @@
       <div class="tile" id="tile-req"><span data-i18n="stats.requests"></span><b id="s-req">—</b><small class="delta" id="d-req"></small></div>
       <div class="tile" id="tile-avg"><span data-i18n="stats.avg"></span><b id="s-avg">—</b><small class="delta" id="d-avg"></small></div>
     </div>
-    <p id="s-sub" class="muted small"></p>
+    <div class="row between"><p id="s-sub" class="muted small"></p><button id="stats-unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" hidden></button></div>
 
     <div class="card">
       <div class="row between">
@@ -285,11 +285,7 @@
       <label class="field"><span data-i18n="priceSync.label"></span><input id="set-price-sync" type="checkbox" class="switch" role="switch" aria-describedby="price-sync-note"></label>
       <div class="row between"><span id="price-sync-status" class="muted small" role="status"></span><button id="price-sync-now" class="btn" type="button" data-i18n="priceSync.now"></button></div>
       <p id="price-sync-note" class="muted small" data-i18n="priceSync.note"></p>
-      <label class="field" for="price-reprice-months">
-        <span data-i18n="priceReprice.range"></span>
-        <select id="price-reprice-months" name="months"><option value="1" selected>Past month</option></select>
-      </label>
-      <div class="row between"><span id="price-reprice-status" class="muted small" role="status"></span><button id="price-reprice" class="btn" type="button" data-i18n="priceReprice.run" disabled></button></div>
+      <div class="row price-review-actions"><button id="price-reprice" class="btn" type="button" aria-haspopup="dialog" data-i18n="priceReprice.run" disabled></button></div>
     </div>
 
     <div class="card">
@@ -370,6 +366,56 @@
     </div>
   </section>
 </main>
+
+<dialog id="price-review" class="price-review" aria-labelledby="price-review-title">
+  <header class="row between price-review-head">
+    <h1 id="price-review-title" data-i18n="priceReview.title"></h1>
+    <form method="dialog">
+      <button id="price-review-close" type="submit" class="btn" data-i18n="priceReview.close" autofocus></button>
+    </form>
+  </header>
+  <div class="price-review-body">
+    <div class="row between price-review-controls">
+      <label class="field" for="price-reprice-months">
+        <span data-i18n="priceReprice.range"></span>
+        <select id="price-reprice-months" name="months"><option value="1" selected>Past month</option></select>
+      </label>
+      <button id="price-review-preview" class="btn" type="button" data-i18n="priceReview.preview"></button>
+    </div>
+    <p id="price-review-status" class="price-review-status" role="status"></p>
+    <details id="price-review-backup" hidden>
+      <summary data-i18n="priceReview.backup"></summary>
+      <p id="price-review-backup-path" class="mono"></p>
+    </details>
+    <div id="price-review-result" hidden>
+      <section aria-labelledby="price-review-cost-title">
+        <div class="row between">
+          <h2 id="price-review-cost-title" data-i18n="priceReview.cost"></h2>
+          <span id="price-review-dates" class="price-review-note"></span>
+        </div>
+        <dl class="price-review-amounts">
+          <div><dt data-i18n="priceReview.before"></dt><dd id="price-review-before"></dd></div>
+          <div><dt data-i18n="priceReview.after"></dt><dd id="price-review-after"></dd></div>
+          <div><dt data-i18n="priceReview.delta"></dt><dd id="price-review-delta"></dd></div>
+        </dl>
+        <p id="price-review-summary" class="price-review-note"></p>
+      </section>
+      <section aria-labelledby="price-review-unpriced-title">
+        <h2 id="price-review-unpriced-title" data-i18n="priceReview.unpricedTitle"></h2>
+        <p id="price-review-unpriced-empty" class="price-review-note" data-i18n="priceReview.noUnpriced"></p>
+        <ul id="price-review-unpriced" class="price-review-list"></ul>
+      </section>
+      <section id="price-review-skip-section" aria-labelledby="price-review-skip-title" hidden>
+        <h2 id="price-review-skip-title" data-i18n="priceReview.skips"></h2>
+        <ul id="price-review-skips" class="price-review-list"></ul>
+      </section>
+    </div>
+  </div>
+  <footer class="row price-review-foot">
+    <button id="price-review-confirm" class="btn" type="button" data-i18n="priceReview.confirm" disabled></button>
+  </footer>
+</dialog>
+
 
 <div id="tip" role="tooltip" hidden></div>
 <div id="loading" class="loading" hidden><div><p id="loading-text"></p><p class="muted small" data-i18n="loading.first"></p></div></div>

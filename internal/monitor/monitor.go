@@ -73,13 +73,13 @@ func (m *Monitor) CloseHistory(now time.Time) {
 }
 
 // SaveRepricedHistory publishes a replay only while this monitor owns history.
-func (m *Monitor) SaveRepricedHistory(ctx context.Context, replay *engine.Engine, since, now time.Time) (engine.RepriceResult, error) {
+func (m *Monitor) SaveRepricedHistory(ctx context.Context, plan *engine.RepricePlan) (engine.RepriceResult, error) {
 	m.historyMu.Lock()
 	defer m.historyMu.Unlock()
 	if m.retired {
 		return engine.RepriceResult{}, errors.New("history monitor has stopped")
 	}
-	return m.Engine.RepriceHistory(ctx, replay, m.HistoryPath, since, now)
+	return m.Engine.ApplyReprice(ctx, plan, m.HistoryPath)
 }
 
 func (m *Monitor) saveHistory(now time.Time) {

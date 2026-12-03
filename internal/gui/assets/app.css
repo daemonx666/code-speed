@@ -323,3 +323,41 @@ button.incident:focus-visible { outline: 2px solid var(--accent); outline-offset
 .idot.major, .idot.critical { background: var(--red); }
 .idot.maintenance { background: var(--accent); }
 .idot.done { background: var(--muted); opacity: .6; }
+
+/* Price review stays readable in the narrow tray window. */
+.price-review-entry { flex: none; margin-block-start: 5px; text-decoration: underline; text-underline-offset: 2px; }
+.price-review-actions { justify-content: flex-end; }
+.price-review {
+  width: min(460px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--fg);
+  background: var(--card);
+  box-shadow: 0 12px 42px rgba(0, 0, 0, .18);
+}
+.price-review[open] { display: flex; flex-direction: column; }
+.price-review:modal, .price-review::backdrop { overscroll-behavior: contain; }
+.price-review::backdrop { background: rgba(10, 12, 20, .44); overflow: hidden; }
+.price-review-head, .price-review-foot { padding: 11px 13px; flex: none; }
+.price-review-head { border-bottom: 1px solid var(--line); }
+.price-review-head h1 { margin: 0; font-size: 15px; font-weight: 650; }
+.price-review-body { padding: 12px 13px; overflow-y: auto; overscroll-behavior: contain; }
+.price-review-controls { flex-wrap: wrap; }
+.price-review-controls select { font: inherit; padding: 3px 6px; }
+.price-review-status { margin: 9px 0 12px; min-height: 1.4em; color: var(--fg-2); overflow-wrap: anywhere; }
+.price-review section + section { margin-block-start: 14px; }
+.price-review h2 { margin: 0 0 4px; color: var(--fg-2); }
+.price-review-note { color: var(--fg-2); font-size: 11px; margin: 4px 0; }
+.price-review-amounts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 6px 0; }
+.price-review-amounts div { background: var(--pill); border-radius: 6px; padding: 6px; }
+.price-review-amounts dt { font-size: 11px; color: var(--fg-2); }
+.price-review-amounts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; font-weight: 650; overflow-wrap: anywhere; }
+.price-review-list { list-style: none; margin: 0; padding: 0; }
+.price-review-list li { border-bottom: 1px solid var(--line); padding: 6px 0; overflow-wrap: anywhere; }
+.price-review-list li:last-child { border-bottom: 0; }
+.price-review-list p { margin: 2px 0 0; }
+.price-review-foot { justify-content: flex-end; border-top: 1px solid var(--line); }
+#price-review-confirm:not(:disabled) { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.price-review .btn:disabled { opacity: .55; cursor: default; }

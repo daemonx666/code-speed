@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,7 +97,8 @@ func TestRepriceHistoryRestoresCostsWhenSaveFails(t *testing.T) {
 	replay.Response(response)
 	day := replay.days["2026-11-12"]
 	day.bySource[response.Source].CostMicro--
-	if _, err := old.RepriceHistory(t.Context(), replay, path, now.AddDate(0, -1, 0), now); err == nil {
+	plan := old.PreviewReprice(replay, now.AddDate(0, -1, 0), now)
+	if _, err := old.ApplyReprice(t.Context(), plan, path); err == nil {
 		t.Fatal("expected the archive write to fail")
 	}
 	if got := old.Period(now.UnixMilli(), PeriodAll).Agg; got != before {
@@ -108,6 +110,62 @@ func TestRepriceHistoryRestoresCostsWhenSaveFails(t *testing.T) {
 	}
 	if got := reopened.Period(now.UnixMilli(), PeriodAll).Agg; got != before {
 		t.Fatalf("saved archive changed after failed save: %+v", got)
+	}
+}
+
+func TestHistoryChangeInvalidatesPricingReview(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	now := time.UnixMilli(at(14, 12))
+	current := New(pricing.Bundled, time.UTC)
+	response := resp("old", "/f", at(12, 9)-2000, at(12, 9), 100)
+	current.Response(response)
+	if err := current.SaveHistory(path, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	replay, since, _ := current.HistoryReplay(now, 1)
+	replay.Response(response)
+	plan := current.PreviewReprice(replay, since, now)
+	if err := current.SaveHistory(path, now.AddDate(0, 0, 1).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := current.ApplyReprice(t.Context(), plan, path); !errors.Is(err, ErrStaleReprice) {
+		t.Fatalf("expected an expired review, got %v", err)
+	}
+}
+
+func TestPricingReviewExplainsActualUnpricedResponses(t *testing.T) {
+	table, err := pricing.Load([]byte(`{"schema":1,"version":1,"models":[{"id":"standard-only","prices":{"input":1,"output":2}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := New(table, time.UTC)
+	now := time.UnixMilli(at(14, 12))
+	models := []struct {
+		id, model, reason string
+		fast              bool
+	}{
+		{"1", "unmatched-id", "model_price_not_found", false},
+		{"2", "", "missing_model", false},
+		{"3", "standard-only", "missing_fast_price", true},
+	}
+	for _, item := range models {
+		r := resp(item.id, "/f", at(14, 9)-2000, at(14, 9), 100)
+		r.Model, r.Provider, r.Fast = item.model, "openai", item.fast
+		current.Response(r)
+	}
+	replay, since, _ := current.HistoryReplay(now, 1)
+	issues := current.PreviewReprice(replay, since, now).Preview.Unpriced
+	got := map[string]bool{}
+	for _, issue := range issues {
+		if issue.Count != 1 || issue.Date != now.Format(time.DateOnly) {
+			t.Fatalf("issue: %+v", issue)
+		}
+		got[issue.Reason] = true
+	}
+	for _, item := range models {
+		if !got[item.reason] {
+			t.Fatalf("missing reason %q in %+v", item.reason, issues)
+		}
 	}
 }
 

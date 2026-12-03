@@ -5,6 +5,7 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"maps"
 	"os/exec"
@@ -28,12 +29,13 @@ import (
 type Service struct {
 	Version string
 
-	mu        sync.Mutex
-	repriceMu sync.Mutex
-	settings  settings.Settings
-	mon       *monitor.Monitor
-	cancel    context.CancelFunc
-	ready     *atomic.Bool
+	mu          sync.Mutex
+	repriceMu   sync.Mutex
+	priceReview *pendingPriceReview
+	settings    settings.Settings
+	mon         *monitor.Monitor
+	cancel      context.CancelFunc
+	ready       *atomic.Bool
 	// SettingsError is why the settings file couldn't be read, if it couldn't
 	SettingsError error
 	// OnSettings is called after the settings change (the tray relabels)
@@ -178,36 +180,80 @@ func (s *Service) Settings() settings.Settings {
 // ErrRepriceMonths indicates a requested window outside one to twelve months.
 var ErrRepriceMonths = errors.New("history window must be between 1 and 12 months")
 
-// RepriceHistory replays archived usage in the selected window using the active price table.
-func (s *Service) RepriceHistory(ctx context.Context, months int) (engine.RepriceResult, error) {
+// PriceReview is the preview shown before applying a history update.
+type PriceReview struct {
+	engine.RepricePreview
+	ID string `json:"id,omitempty"`
+}
+
+// pendingPriceReview is protected by repriceMu.
+type pendingPriceReview struct {
+	id      string
+	monitor *monitor.Monitor
+	plan    *engine.RepricePlan
+}
+
+// PreviewReprice diagnoses unpriced usage and prepares an optional archive
+// update using the current price table.
+func (s *Service) PreviewReprice(ctx context.Context, months int) (PriceReview, error) {
 	if months < 1 || months > 12 {
-		return engine.RepriceResult{}, ErrRepriceMonths
+		return PriceReview{}, ErrRepriceMonths
 	}
 	if !s.repriceMu.TryLock() {
-		return engine.RepriceResult{}, errors.New("history repricing is already running")
+		return PriceReview{}, errors.New("history repricing is already running")
 	}
 	defer s.repriceMu.Unlock()
+	s.priceReview = nil
 
 	s.mu.Lock()
 	m, ready := s.mon, s.ready.Load()
 	s.mu.Unlock()
 	if !ready {
-		return engine.RepriceResult{}, errors.New("history is still loading")
+		return PriceReview{}, errors.New("history is still loading")
 	}
 	now := time.Now()
 	replay, since, sources := m.Engine.HistoryReplay(now, months)
-	if len(sources) == 0 {
-		return engine.RepriceResult{}, nil
-	}
-	if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
-		return engine.RepriceResult{}, err
+	if len(sources) != 0 {
+		if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
+			return PriceReview{}, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.mon != m {
-		return engine.RepriceResult{}, errors.New("the settings changed during repricing; try again")
+		return PriceReview{}, engine.ErrStaleReprice
 	}
-	return m.SaveRepricedHistory(ctx, replay, since, now)
+	plan := m.Engine.PreviewReprice(replay, since, now)
+	result := PriceReview{RepricePreview: plan.Preview}
+	if plan.Preview.Changed != 0 {
+		result.ID = rand.Text()
+		s.priceReview = &pendingPriceReview{result.ID, m, plan}
+	}
+	return result, nil
+}
+
+// ConfirmReprice applies the most recent preview once, using the exact
+// amounts the user reviewed.
+func (s *Service) ConfirmReprice(ctx context.Context, id string) (engine.RepriceResult, error) {
+	if !s.repriceMu.TryLock() {
+		return engine.RepriceResult{}, errors.New("history repricing is already running")
+	}
+	defer s.repriceMu.Unlock()
+	review := s.priceReview
+	if review == nil || review.id != id {
+		return engine.RepriceResult{}, engine.ErrStaleReprice
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mon != review.monitor {
+		s.priceReview = nil
+		return engine.RepriceResult{}, engine.ErrStaleReprice
+	}
+	result, err := review.monitor.SaveRepricedHistory(ctx, review.plan)
+	if err == nil || errors.Is(err, engine.ErrStaleReprice) {
+		s.priceReview = nil
+	}
+	return result, err
 }
 
 // Reload reads the plugins and custom prices again and restarts the

@@ -183,7 +183,8 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	GET  /api/activity           the last 53 weeks, day by day, with streaks
 //	GET  /api/settings           settings and the agents that can be read
 //	POST /api/prices/sync        fetch a newer price table now
-//	POST /api/prices/reprice     recompute archived costs from the source logs
+//	POST /api/prices/reprice/preview  diagnose unpriced requests and review cost changes
+//	POST /api/prices/reprice          apply the confirmed review
 //	POST /api/settings           save settings (JSON body)
 //	POST /api/locale             the page's own language, for "auto"
 //	POST /api/quit               quit the app
@@ -372,23 +373,41 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		}
 		writeJSON(w, v)
 	})
-	mux.HandleFunc("/api/prices/reprice", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/prices/reprice/preview", func(w http.ResponseWriter, r *http.Request) {
 		body := struct {
 			Months int `json:"months"`
 		}{Months: 1}
 		if !post(w, r, &body) {
 			return
 		}
-		result, err := s.RepriceHistory(r.Context(), body.Months)
-		if errors.Is(err, service.ErrRepriceMonths) {
+		result, err := s.PreviewReprice(r.Context(), body.Months)
+		switch {
+		case errors.Is(err, service.ErrRepriceMonths):
 			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		if err != nil {
+		case errors.Is(err, engine.ErrStaleReprice):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			writeJSON(w, result)
+		}
+	})
+	mux.HandleFunc("/api/prices/reprice", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID string `json:"id"`
+		}
+		if !post(w, r, &body) {
 			return
 		}
-		writeJSON(w, result)
+		result, err := s.ConfirmReprice(r.Context(), body.ID)
+		switch {
+		case errors.Is(err, engine.ErrStaleReprice):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			writeJSON(w, result)
+		}
 	})
 	mux.HandleFunc("/api/update/install", func(w http.ResponseWriter, r *http.Request) {
 		if !post(w, r, nil) {

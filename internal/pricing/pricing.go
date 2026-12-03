@@ -524,6 +524,22 @@ func (t *Table) CostOf(model, provider string, tk usage.Tokens, fast bool, atMs 
 	return Cost{Known: true, Pico: p, Micro: (p + 500_000) / 1_000_000, Tier: tierIdx}
 }
 
+// ExplainUnpriced gives the reason a response has no price in this table.
+// The caller has already checked that ResponseCost reports an unknown price.
+func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
+	if strings.TrimSpace(r.Model) == "" {
+		return "missing_model", ""
+	}
+	res := t.Resolve(r.Model, r.Provider)
+	if res.Reason == "no fast-mode price" || (res.Kind == Priced && r.Fast && res.Model.fast == nil) {
+		return "missing_fast_price", ""
+	}
+	if res.Reason != "" {
+		return "catalog_rule", res.Reason
+	}
+	return "model_price_not_found", ""
+}
+
 // ResponseCost prices a response at its end time, scaled by the user's
 // multiplier for its agent or provider, if any.
 func (t *Table) ResponseCost(r usage.Response) Cost {

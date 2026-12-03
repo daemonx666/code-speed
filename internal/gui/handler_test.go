@@ -153,23 +153,69 @@ func TestRepriceHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run := func(body string) engine.RepriceResult {
-		t.Helper()
+	post := func(path, body string) *httptest.ResponseRecorder {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices/reprice", strings.NewReader(body)))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+		return rec
+	}
+	preview := func(body string) service.PriceReview {
+		t.Helper()
+		rec := post("/api/prices/reprice/preview", body)
 		if rec.Code != http.StatusOK {
-			t.Fatalf("reprice: %d %s", rec.Code, rec.Body)
+			t.Fatalf("preview: %d %s", rec.Code, rec.Body)
+		}
+		var review service.PriceReview
+		if err := json.Unmarshal(rec.Body.Bytes(), &review); err != nil {
+			t.Fatal(err)
+		}
+		return review
+	}
+	confirm := func(id string, expected int) engine.RepriceResult {
+		t.Helper()
+		rec := post("/api/prices/reprice", fmt.Sprintf(`{"id":%q}`, id))
+		if rec.Code != expected {
+			t.Fatalf("confirmation: %d %s", rec.Code, rec.Body)
 		}
 		var result engine.RepriceResult
-		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
+		if expected == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return result
 	}
-	result := run("{}")
-	if result.Checked != 1 || result.Changed != 1 || result.Skipped != 1 || result.Backup == "" {
-		t.Fatalf("reprice: %+v", result)
+
+	var original engine.PeriodView
+	get(t, h, "/api/period?p=all", &original)
+	stale := preview("{}")
+	review := preview("{}")
+	if review.ID == "" || review.Checked != 1 || review.Changed != 1 || review.Skipped != 1 || review.Backup != "" ||
+		review.BeforeCostMicro != original.CostMicro || review.AfterCostMicro != 8_000 {
+		t.Fatalf("review: %+v", review)
 	}
+	if len(review.Unpriced) != 2 || review.Unpriced[0].Date != yesterday.Format(time.DateOnly) ||
+		review.Unpriced[0].Reason != "priced_now" || review.Unpriced[0].Model != unknown || review.Unpriced[0].Count != 1 ||
+		review.Unpriced[1].Date != older.Format(time.DateOnly) || review.Unpriced[1].Reason != "log_evidence_unavailable" {
+		t.Fatalf("diagnostics: %+v", review.Unpriced)
+	}
+	if len(review.Skips) != 1 || review.Skips[0].Reason != "requests_differ" ||
+		review.Skips[0].ArchivedRequests != 1 || review.Skips[0].ReplayedRequests != 2 {
+		t.Fatalf("skips: %+v", review.Skips)
+	}
+	confirm("", http.StatusConflict)
+	confirm(stale.ID, http.StatusConflict)
+	unchanged, err := os.ReadFile(history)
+	if err != nil || !bytes.Equal(before, unchanged) {
+		t.Fatalf("preview or unauthorized confirmation changed the archive: %v", err)
+	}
+	if backups, err := filepath.Glob(history + ".reprice-*"); err != nil || len(backups) != 0 {
+		t.Fatalf("preview created backups: %v %v", backups, err)
+	}
+	result := confirm(review.ID, http.StatusOK)
+	if result.Checked != review.Checked || result.Changed != review.Changed || result.Skipped != review.Skipped || result.Backup == "" {
+		t.Fatalf("result differs from reviewed changes: %+v", result)
+	}
+	confirm(review.ID, http.StatusConflict)
 	backup, err := os.ReadFile(result.Backup)
 	if err != nil || !bytes.Equal(before, backup) {
 		t.Fatalf("backup differs from the initial archive: %v", err)
@@ -198,19 +244,21 @@ func TestRepriceHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(reopened.Period(now.UnixMilli(), engine.PeriodAll))
-	if repeat := run(`{"months":1}`); repeat.Checked != 1 || repeat.Changed != 0 || repeat.Skipped != 1 || repeat.Backup != "" {
+	if repeat := preview(`{"months":1}`); repeat.Checked != 1 || repeat.Changed != 0 || repeat.Skipped != 1 || repeat.ID != "" {
 		t.Fatalf("rerun: %+v", repeat)
 	}
-	if year := run(`{"months":12}`); year.Checked != 2 || year.Changed != 1 || year.Skipped != 1 {
+	year := preview(`{"months":12}`)
+	if year.Checked != 2 || year.Changed != 1 || year.Skipped != 1 || year.AfterCostMicro != 12_000 {
 		t.Fatalf("one year: %+v", year)
 	}
+	confirm(year.ID, http.StatusOK)
 	get(t, h, "/api/period?p=all", &view)
 	if view.Requests != 5 || view.CostMicro != 12_000 || view.Unpriced != 2 {
 		t.Fatalf("history after one year: %+v", view.Agg)
 	}
 	for _, invalid := range []string{`{"months":0}`, `{"months":13}`} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices/reprice", strings.NewReader(invalid)))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices/reprice/preview", strings.NewReader(invalid)))
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("invalid window %s: %d %s", invalid, rec.Code, rec.Body)
 		}

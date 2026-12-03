@@ -80,6 +80,7 @@ func (e *Engine) LoadHistory(path string) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.archiveVersion++
 	for _, d := range h.Days {
 		if d != nil {
 			e.days[d.date] = d
@@ -108,7 +109,10 @@ func (e *Engine) SaveHistory(path string, nowMs int64) error {
 	if err := writeHistory(path, h); err != nil {
 		return err
 	}
-	e.closed = h.Closed
+	if !maps.Equal(e.closed, h.Closed) {
+		e.archiveVersion++
+		e.closed = h.Closed
+	}
 	return nil
 }
 
@@ -190,6 +194,7 @@ func (e *Engine) Closed() string {
 func (e *Engine) Forget(src usage.Source) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.archiveVersion++
 	delete(e.closed, src)
 	for _, d := range e.days {
 		if a := d.bySource[src]; a != nil {

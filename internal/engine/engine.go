@@ -38,11 +38,12 @@ type Engine struct {
 	prices *pricing.Table
 	loc    *time.Location
 
-	known  map[string]*entry // every response still upsertable
-	order  []string
-	next   int
-	recent map[string]*entry // ended within the retention window
-	days   map[string]*day
+	known          map[string]*entry // every response still upsertable
+	order          []string
+	next           int
+	recent         map[string]*entry // ended within the retention window
+	days           map[string]*day
+	archiveVersion uint64 // changes when existing archive data or cutoffs change
 	// closed is, per agent, the last day kept in the history file:
 	// responses that end on or before it are already counted there
 	closed map[usage.Source]string
@@ -79,8 +80,11 @@ func (e *Engine) Response(r usage.Response) {
 		return // counted in the history file already
 	}
 	if old, ok := e.known[r.Key]; ok {
-		if d := e.days[e.dayOf(old.r.EndMs)]; d != nil {
-			d.apply(old, -1, e.loc)
+		if date := e.dayOf(old.r.EndMs); e.days[date] != nil {
+			if date <= e.closed[old.r.Source] {
+				e.archiveVersion++
+			}
+			e.days[date].apply(old, -1, e.loc)
 		}
 	} else {
 		if len(e.order) < knownMax {

@@ -1,10 +1,12 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/daemonx666/code-speed/internal/usage"
@@ -90,57 +92,97 @@ func matchPrices[K comparable](updates []priceUpdate, current, replayed map[K]*A
 
 // sourcePrices verifies the replay independently in every persisted cost
 // dimension before producing any updates for this source and date.
-func (d *day) sourcePrices(src usage.Source, next *day) ([]priceUpdate, bool) {
+func (d *day) sourcePrices(src usage.Source, next *day) ([]priceUpdate, string) {
 	current := d.bySource[src]
-	if next == nil || next.bySource[src] == nil || !sameUsage(current, next.bySource[src]) {
-		return nil, false
+	if next == nil || next.bySource[src] == nil || next.bySource[src].Requests == 0 {
+		return nil, "logs_unavailable"
+	}
+	if current.Requests != next.bySource[src].Requests {
+		return nil, "requests_differ"
+	}
+	if current.Tokens != next.bySource[src].Tokens {
+		return nil, "tokens_differ"
 	}
 	replayed := next.bySource[src]
 	updates := updateCost(nil, current, replayed.CostMicro, replayed.Unpriced)
 	updates, ok := matchPrices(updates, d.byModel, next.byModel, func(k modelKey) bool { return k.Source == src })
 	if !ok {
-		return nil, false
+		return nil, "models_differ"
 	}
 	updates, ok = matchPrices(updates, d.byProject, next.byProject, func(k projectKey) bool { return k.Source == src })
 	if !ok {
-		return nil, false
+		return nil, "projects_differ"
 	}
 	updates, ok = matchPrices(updates, d.byEffort, next.byEffort, func(k effortKey) bool { return k.Source == src })
 	if !ok {
-		return nil, false
+		return nil, "efforts_differ"
 	}
 	oldHours, newHours := d.hours[src], next.hours[src]
 	if oldHours == nil || newHours == nil {
-		return nil, false
+		return nil, "hours_unavailable"
 	}
 	for i, old := range oldHours {
 		hour := newHours[i]
 		if old.Requests != hour.Requests || old.Tokens != hour.Tokens || old.Output != hour.Output {
-			return nil, false
+			return nil, "hours_differ"
 		}
 		if old.CostMicro != hour.CostMicro {
 			updates = append(updates, priceUpdate{cost: &oldHours[i].CostMicro, nextCost: hour.CostMicro})
 		}
 	}
-	return updates, true
+	return updates, ""
 }
 
-// RepriceHistory saves replayed costs for matching archive summaries.
-// The replay engine must be finished. Counts, timings and unmatched
-// summaries remain in place, and a failed save leaves the old prices live.
-func (e *Engine) RepriceHistory(ctx context.Context, replay *Engine, path string, since, now time.Time) (RepriceResult, error) {
+// RepriceSkip explains why one archive summary could not be reconciled.
+type RepriceSkip struct {
+	Date             string       `json:"date"`
+	Source           usage.Source `json:"source"`
+	Reason           string       `json:"reason"`
+	ArchivedRequests int64        `json:"archivedRequests"`
+	ReplayedRequests int64        `json:"replayedRequests"`
+}
+
+// RepricePreview describes the impact of a history update before saving it.
+type RepricePreview struct {
+	RepriceResult
+	From            string          `json:"from"`
+	Through         string          `json:"through"`
+	BeforeCostMicro int64           `json:"beforeCostMicro"`
+	AfterCostMicro  int64           `json:"afterCostMicro"`
+	Unpriced        []UnpricedIssue `json:"unpriced"`
+	Skips           []RepriceSkip   `json:"skips"`
+}
+
+type daySource struct {
+	date string
+	src  usage.Source
+}
+
+// RepricePlan is a read-only review and the exact price updates it approves.
+type RepricePlan struct {
+	Preview RepricePreview
+	owner   *Engine
+	version uint64
+	through string
+	updates []priceUpdate
+}
+
+// PreviewReprice compares a finished replay with archived usage and explains
+// any currently unpriced entries in the selected period.
+func (e *Engine) PreviewReprice(replay *Engine, since, now time.Time) *RepricePlan {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	var result RepriceResult
-	var updates []priceUpdate
-	last := ""
-	for _, date := range e.closed {
-		last = max(last, date)
-	}
-	h := e.history(last)
 	from, today := e.dayOf(since.UnixMilli()), e.dayOf(now.UnixMilli())
-	for _, day := range h.Days {
+	plan := &RepricePlan{owner: e, version: e.archiveVersion}
+	for _, date := range e.closed {
+		plan.through = max(plan.through, date)
+	}
+	review := &plan.Preview
+	review.From = from
+	review.Through = now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
+	matched := map[daySource]bool{}
+	for _, day := range e.history(plan.through).Days {
 		if day.date < from || day.date >= today {
 			continue
 		}
@@ -150,25 +192,53 @@ func (e *Engine) RepriceHistory(ctx context.Context, replay *Engine, path string
 			if row.Requests == 0 || day.date > e.closed[src] {
 				continue
 			}
-			changes, ok := day.sourcePrices(src, next)
-			if !ok {
-				result.Skipped++
+			review.BeforeCostMicro += row.CostMicro
+			changes, reason := day.sourcePrices(src, next)
+			if reason != "" {
+				review.Skipped++
+				review.AfterCostMicro += row.CostMicro
+				skip := RepriceSkip{Date: day.date, Source: src, Reason: reason, ArchivedRequests: row.Requests}
+				if next != nil && next.bySource[src] != nil {
+					skip.ReplayedRequests = next.bySource[src].Requests
+				}
+				review.Skips = append(review.Skips, skip)
 				continue
 			}
-			result.Checked++
+			matched[daySource{day.date, src}] = true
+			review.Checked++
+			review.AfterCostMicro += next.bySource[src].CostMicro
 			if len(changes) > 0 {
-				result.Changed++
-				updates = append(updates, changes...)
+				review.Changed++
+				plan.updates = append(plan.updates, changes...)
 				cost += next.bySource[src].CostMicro - row.CostMicro
 				unpriced += next.bySource[src].Unpriced - row.Unpriced
 			}
 		}
-		updates = updateCost(updates, &day.total, cost, unpriced)
+		plan.updates = updateCost(plan.updates, &day.total, cost, unpriced)
+	}
+	slices.SortFunc(review.Skips, func(a, b RepriceSkip) int {
+		return cmp.Or(cmp.Compare(b.Date, a.Date), cmp.Compare(a.Source, b.Source))
+	})
+	review.Unpriced = e.diagnoseUnpriced(replay, from, today, matched)
+	return plan
+}
+
+// ErrStaleReprice means that the confirmed review no longer describes the archive.
+var ErrStaleReprice = errors.New("history changed since the preview; preview again")
+
+// ApplyReprice saves the approved values. A failed save restores the prior
+// in-memory prices and leaves the on-disk archive available.
+func (e *Engine) ApplyReprice(ctx context.Context, plan *RepricePlan, path string) (RepriceResult, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if plan == nil || plan.owner != e || plan.version != e.archiveVersion {
+		return RepriceResult{}, ErrStaleReprice
 	}
 	if err := ctx.Err(); err != nil {
 		return RepriceResult{}, err
 	}
-	if len(updates) == 0 {
+	result := plan.Preview.RepriceResult
+	if len(plan.updates) == 0 {
 		return result, nil
 	}
 
@@ -176,15 +246,16 @@ func (e *Engine) RepriceHistory(ctx context.Context, replay *Engine, path string
 	if err != nil {
 		return RepriceResult{}, err
 	}
-	for i := range updates {
-		updates[i].swap()
+	for i := range plan.updates {
+		plan.updates[i].swap()
 	}
-	if err := writeHistory(path, h); err != nil {
-		for i := range updates {
-			updates[i].swap()
+	if err := writeHistory(path, e.history(plan.through)); err != nil {
+		for i := range plan.updates {
+			plan.updates[i].swap()
 		}
 		return RepriceResult{}, err
 	}
+	e.archiveVersion++
 	result.Backup = backup
 	return result, nil
 }
