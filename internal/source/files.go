@@ -2,6 +2,7 @@ package source
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"io/fs"
 	"os"
@@ -33,18 +34,35 @@ var dayDir = regexp.MustCompile(`(?:^|/)(\d{4})/(\d{2})/(\d{2})$`)
 // Codex's year/month/day folders older than since are skipped whole, so a
 // long history costs nothing to walk.
 func Discover(roots []Root, since time.Time) []Found {
+	return discover(context.Background(), roots, since, true)
+}
+
+// DiscoverSessionLogs finds changed logs even when an older session was resumed.
+func DiscoverSessionLogs(ctx context.Context, roots []Root, since time.Time) []Found {
+	return discover(ctx, roots, since, false)
+}
+
+func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool) []Found {
 	var out []Found
 	cutoff := since.AddDate(0, 0, -1).Format("2006/01/02")
 	for _, r := range roots {
 		_ = filepath.WalkDir(r.Dir, func(path string, d fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil {
 				return nil // a folder that can't be read is skipped, not fatal
 			}
 			if d.IsDir() {
-				rel, _ := filepath.Rel(r.Dir, path)
-				if m := dayDir.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && m[1]+"/"+m[2]+"/"+m[3] < cutoff {
-					return filepath.SkipDir
+				if pruneDays {
+					rel, _ := filepath.Rel(r.Dir, path)
+					if m := dayDir.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && m[1]+"/"+m[2]+"/"+m[3] < cutoff {
+						return filepath.SkipDir
+					}
 				}
+				return nil
+			}
+			if !pruneDays && !d.Type().IsRegular() {
 				return nil
 			}
 			if spec, ok := Lookup(r.Source); !ok || spec.Match == nil || !spec.Match(path) {

@@ -179,9 +179,21 @@
           <div class="seg small" id="sessions-range" role="radiogroup">
             <button role="radio" data-v="today" data-i18n="sessions.rangeToday"></button>
             <button role="radio" data-v="week" data-i18n="sessions.rangeWeek"></button>
+            <button role="radio" data-v="search" data-i18n="sessions.search"></button>
           </div>
         </div>
-        <ul id="session-list" class="sessions clickable"></ul>
+        <form id="session-search" class="session-search" hidden>
+          <label class="session-keyword"><span data-i18n="sessions.keyword"></span><input type="search" name="keyword"></label>
+          <label><span data-i18n="sessions.project"></span><input type="search" name="project"></label>
+          <label><span data-i18n="sessions.model"></span><input type="search" name="model"></label>
+          <label><span data-i18n="sessions.from"></span><input type="date" name="from"></label>
+          <label><span data-i18n="sessions.to"></span><input type="date" name="to"></label>
+          <div class="row session-search-foot">
+            <button class="btn" type="submit" data-i18n="sessions.search"></button>
+            <span id="session-search-status" class="muted" role="status"></span>
+          </div>
+        </form>
+        <ul id="session-list" class="sessions"></ul>
       </div>
     </div>
     <div id="session-detail" hidden>
@@ -196,8 +208,19 @@
           <div><b id="sd-speed">—</b><span data-i18n="stats.avg"></span></div>
         </div>
         <p id="sd-from" class="muted small"></p>
+        <div id="sd-actions" class="row session-actions" hidden>
+          <button id="sd-conversation" class="btn" type="button" aria-controls="sd-transcript" aria-expanded="false" data-i18n="session.conversation"></button>
+          <button id="sd-export" class="btn" type="button" data-i18n="session.export"></button>
+          <button id="sd-project" class="btn" type="button" data-i18n="session.project"></button>
+        </div>
+        <p id="sd-action-status" class="muted small session-action-status" role="status" hidden></p>
       </div>
-      <div class="card">
+      <div id="sd-transcript" class="card" hidden>
+        <h2 data-i18n="session.conversation"></h2>
+        <ol id="sd-messages" class="session-messages"></ol>
+        <button id="sd-message-more" class="link small-link" type="button" hidden></button>
+      </div>
+      <div id="sd-requests" class="card" hidden>
         <h2 data-i18n="session.requests"></h2>
         <svg id="sd-chart" class="sd-chart" viewBox="0 0 360 60" preserveAspectRatio="none" aria-hidden="true"></svg>
         <table class="rows" id="sd-rows"></table>

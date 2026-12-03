@@ -650,10 +650,11 @@ function renderSessions(s) {
     card.append(head, ul);
     box.append(card);
   }
-  $("sessions-none").hidden = Object.keys(groups).length > 0;
+  $("sessions-none").hidden = sessionsRange === "search" || Object.keys(groups).length > 0;
 }
 
 function clock(ms, withDate) {
+  if (!ms) return "—";
   const d = new Date(ms);
   const o = { hour: "2-digit", minute: "2-digit", hour12: false };
   if (withDate) Object.assign(o, { month: "short", day: "numeric" });
@@ -670,57 +671,173 @@ function duration(ms) {
 
 let sessionsRange = "today";
 let openSessionId = "";
+let searchResults = null, searchController = null;
+let sessionController = null, sessionReturnFocus = null;
+
+function sessionDate(daysAgo) {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  const pad = (n) => String(n).padStart(2, "0");
+  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-");
+}
+
+function setSessionsRange(range) {
+  if (sessionsRange === range) return;
+  searchController?.abort();
+  searchController = null;
+  sessionsRange = range;
+  const search = range === "search";
+  $("session-search").hidden = !search;
+  $("session-groups").hidden = search;
+  $("sessions-none").hidden = search || $("session-groups").children.length > 0;
+  if (search && !$("session-search").dataset.initialized) {
+    $("session-search").elements.from.value = sessionDate(6);
+    $("session-search").elements.to.value = sessionDate(0);
+    $("session-search").dataset.initialized = "true";
+  }
+  $("session-list").replaceChildren();
+  if (search) {
+    $("session-search-status").textContent = searchResults === null ?
+      t("sessions.searchScope") : t("sessions.matches", { n: searchResults.length });
+    if (searchResults !== null) renderSessionList(searchResults);
+    retip();
+    return;
+  }
+  refreshSessions();
+}
 
 async function refreshSessions() {
-  if (openSessionId) return;
+  if (openSessionId || sessionsRange === "search") return;
+  const range = sessionsRange;
   try {
-    const r = await fetch("/api/sessions?since=" + (sessionsRange === "week" ? "week" : "today"), { cache: "no-store" });
-    renderSessionList(await r.json());
+    const r = await fetch("/api/sessions?since=" + range, { cache: "no-store" });
+    const list = await r.json();
+    if (sessionsRange !== range || openSessionId) return;
+    renderSessionList(list);
     retip();
   } catch { /* the next tick tries again */ }
 }
 
+async function searchSessions(event) {
+  event.preventDefault();
+  const q = Object.fromEntries(new FormData(event.currentTarget));
+  searchController?.abort();
+  searchController = null;
+  searchResults = null;
+  const status = $("session-search-status");
+  $("session-list").replaceChildren();
+  if (q.from && q.to && q.from > q.to) {
+    status.textContent = t("sessions.dateError");
+    return;
+  }
+  const controller = new AbortController();
+  searchController = controller;
+  status.textContent = t("sessions.searching");
+  try {
+    const list = await post("/api/sessions/search", q, controller.signal);
+    if (searchController !== controller) return;
+    searchResults = list;
+    status.textContent = t("sessions.matches", { n: list.length });
+    renderSessionList(list);
+    retip();
+  } catch (e) {
+    if (searchController === controller) status.textContent = t(e.status === 400 ? "sessions.dateError" : "sessions.searchError");
+  } finally {
+    if (searchController === controller) searchController = null;
+  }
+}
+
 function renderSessionList(list) {
   const ul = $("session-list");
+  const focused = ul.contains(document.activeElement) ? document.activeElement.dataset.sessionId : "";
   ul.replaceChildren();
-  const multiDay = sessionsRange === "week";
+  const multiDay = sessionsRange !== "today";
   for (const s of list) {
     const li = el("li");
-    const head = el("div", "s-head");
+    const button = el("button", "session-row");
+    button.type = "button";
+    button.dataset.sessionId = s.agent;
+    const head = el("span", "s-head");
     head.append(dot(s.source), el("span", "s-name", `${s.project || "?"} · ${s.model || s.label}${s.subagent ? " · " + t("sessions.sub") : ""}`),
       el("span", "phase " + s.phase, t("phase." + s.phase)), el("span", "s-rate", usd(s.costMicro)));
-    const sub = el("div", "s-sub");
+    const sub = el("span", "s-sub");
     sub.append(el("span", "", `${s.requests} ${t("requests")} · ${tokens(s.input + s.output)} · ${speed(s.avgSpeed)}`),
       el("span", "", `${clock(s.firstMs, multiDay)} – ${clock(s.lastMs, false)}`));
-    li.append(head, sub);
-    tipText(li, `${s.label} · ${s.project || "?"}\n${s.model || ""}\n${t("click.open")}`);
-    li.addEventListener("click", () => openSession(s.agent));
+    button.append(head, sub);
+    tipText(button, `${s.label} · ${s.project || "?"}\n${s.model || ""}\n${t("click.open")}`);
+    button.addEventListener("click", () => openSession(s.agent, button));
+    li.append(button);
     ul.append(li);
+    if (focused === s.agent) button.focus({ preventScroll: true });
   }
   if (!list.length) ul.append(el("li", "muted small", t("sessions.noneToday")));
 }
 
 let sdRows = [], sdAll = false, lastDetail = null;
-async function openSession(id) {
+let conversationController = null, sessionMessages = [], shownMessages = 0;
+
+function sessionStatus(key, args) {
+  const status = $("sd-action-status");
+  status.hidden = !key;
+  status.textContent = key ? t(key, args) : "";
+}
+
+function closeConversation() {
+  conversationController?.abort();
+  conversationController = null;
+  sessionMessages = [];
+  shownMessages = 0;
+  $("sd-messages").replaceChildren();
+  $("sd-message-more").hidden = true;
+  $("sd-transcript").hidden = true;
+  $("sd-conversation").setAttribute("aria-expanded", "false");
+  $("sd-conversation").dataset.i18n = "session.conversation";
+  $("sd-conversation").textContent = t("session.conversation");
+}
+
+async function openSession(id, trigger) {
   if (!id) return;
   if (prefs.tab !== "sessions") showTab("sessions");
+  sessionController?.abort();
+  const controller = new AbortController();
+  sessionController = controller;
+  sessionReturnFocus = trigger;
   openSessionId = id;
+  lastDetail = null;
   $("session-list-view").hidden = true;
   $("session-detail").hidden = false;
-  $("sd-title").textContent = "…";
+  $("session-back").focus();
+  $("sd-title").textContent = t("session.loading");
+  $("sd-dot").style.setProperty("--c", color(""));
+  $("sd-meta").textContent = "";
+  $("sd-from").textContent = "";
+  for (const key of ["tokens", "cost", "req", "speed"]) $("sd-" + key).textContent = "—";
+  $("sd-requests").hidden = true;
+  $("sd-actions").hidden = true;
+  for (const id of ["sd-export", "sd-project"]) $(id).disabled = false;
+  sessionStatus();
+  closeConversation();
   try {
-    const r = await fetch("/api/session?id=" + encodeURIComponent(id), { cache: "no-store" });
-    if (!r.ok) throw new Error(await r.text());
-    renderSessionDetail(await r.json());
-  } catch (e) {
-    $("sd-title").textContent = String(e).replace(/^Error: /, "");
+    const r = await fetch("/api/session?id=" + encodeURIComponent(id), { cache: "no-store", signal: controller.signal });
+    if (!r.ok) throw new Error();
+    const detail = await r.json();
+    if (sessionController === controller) renderSessionDetail(detail);
+  } catch {
+    if (sessionController === controller) $("sd-title").textContent = t("session.detailError");
   }
 }
 
 function closeSession() {
+  sessionController?.abort();
+  sessionController = null;
+  closeConversation();
   openSessionId = "";
+  lastDetail = null;
   $("session-detail").hidden = true;
   $("session-list-view").hidden = false;
+  if (sessionReturnFocus?.isConnected) sessionReturnFocus.focus({ preventScroll: true });
+  else $("tab-sessions").focus();
+  sessionReturnFocus = null;
   refreshSessions();
 }
 
@@ -738,10 +855,80 @@ function renderSessionDetail(d) {
   $("sd-speed").textContent = speed(s.avgSpeed);
   $("sd-from").textContent = t(d.from === "log" ? "session.from.log" : "session.from.memory") +
     (s.unpriced ? " " + t("unpriced", { n: s.unpriced }) : "");
+  $("sd-conversation").hidden = !d.transcript;
+  $("sd-export").hidden = !d.transcript;
+  $("sd-project").hidden = !d.projectDir;
+  $("sd-actions").hidden = !d.transcript && !d.projectDir;
   sdRows = (d.requests || []).slice().reverse();
   sdAll = false;
+  $("sd-requests").hidden = sdRows.length === 0;
   drawSessionChart(d.requests || []);
   renderRequestRows();
+}
+
+function showMoreMessages() {
+  const end = Math.min(shownMessages + 30, sessionMessages.length);
+  const list = $("sd-messages");
+  for (const m of sessionMessages.slice(shownMessages, end)) {
+    const item = el("li", "session-message " + m.role);
+    const meta = el("div", "row between");
+    meta.append(el("strong", "", t("session." + m.role)));
+    if (m.ms) meta.append(el("span", "muted", clock(m.ms, true)));
+    item.append(meta, el("pre", "transcript-text", m.text));
+    list.append(item);
+  }
+  shownMessages = end;
+  const more = $("sd-message-more");
+  more.hidden = end === sessionMessages.length;
+  more.textContent = t("session.moreMessages", { n: sessionMessages.length - end });
+}
+
+async function toggleConversation() {
+  const button = $("sd-conversation");
+  if (button.getAttribute("aria-expanded") === "true") {
+    closeConversation();
+    sessionStatus();
+    return;
+  }
+  const controller = new AbortController();
+  conversationController = controller;
+  button.setAttribute("aria-expanded", "true");
+  button.dataset.i18n = "session.hideConversation";
+  button.textContent = t("session.hideConversation");
+  sessionStatus("session.loading");
+  try {
+    const r = await fetch("/api/session/conversation?id=" + encodeURIComponent(openSessionId), {
+      cache: "no-store", signal: controller.signal,
+    });
+    if (!r.ok) throw new Error();
+    const messages = await r.json();
+    if (conversationController !== controller) return;
+    sessionMessages = messages;
+    $("sd-transcript").hidden = false;
+    showMoreMessages();
+    sessionStatus();
+  } catch {
+    if (conversationController !== controller) return;
+    closeConversation();
+    sessionStatus("session.actionError");
+  }
+}
+
+async function sessionAction(action, button) {
+  const current = sessionController;
+  if (!openSessionId || !current) return;
+  button.disabled = true;
+  sessionStatus("session.loading");
+  try {
+    const result = await post("/api/session/" + action, { id: openSessionId });
+    if (sessionController !== current) return;
+    if (action === "export") sessionStatus("session.saved", { p: result.path });
+    else sessionStatus();
+  } catch (e) {
+    if (sessionController === current) sessionStatus(action === "project" && e.status === 404 ? "session.projectMissing" : "session.actionError");
+  } finally {
+    if (sessionController === current) button.disabled = false;
+  }
 }
 
 // drawSessionChart: one bar per request, height = output tokens, shade =
@@ -786,7 +973,7 @@ function renderRequestRows() {
   const shown = sdAll ? sdRows : sdRows.slice(0, 50);
   for (const q of shown) {
     const tr = el("tr");
-    tr.append(el("td", "", clock(q.endMs, sessionsRange === "week")), el("td", "muted", tokens(q.input)), el("td", "", tokens(q.output)),
+    tr.append(el("td", "", clock(q.endMs, sessionsRange !== "today")), el("td", "muted", tokens(q.input)), el("td", "", tokens(q.output)),
       el("td", "muted", speed(q.speed, false)), el("td", "muted", q.ttftMs ? (q.ttftMs / 1000).toFixed(1) + "s" : "—"),
       el("td", "", q.priced ? usd(q.costMicro) : "—"));
     tipText(tr, requestTip(q));
@@ -1889,7 +2076,12 @@ async function start() {
   applyI18n();
   fetch("/api/locale", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: navigator.language || "" }) }).catch(() => {});
   seg("period", prefs.period, (v) => { prefs.period = v; focus = ""; save("prefs", prefs); refreshPeriod(true); });
-  seg("sessions-range", sessionsRange, (v) => { sessionsRange = v; refreshSessions(); });
+  seg("sessions-range", sessionsRange, setSessionsRange);
+  $("session-search").addEventListener("submit", searchSessions);
+  $("sd-conversation").addEventListener("click", toggleConversation);
+  $("sd-message-more").addEventListener("click", showMoreMessages);
+  $("sd-export").addEventListener("click", (e) => sessionAction("export", e.currentTarget));
+  $("sd-project").addEventListener("click", (e) => sessionAction("project", e.currentTarget));
   $("dim-filter").addEventListener("input", (e) => { dimFilter = e.target.value.trim().toLowerCase(); renderStats(); });
   $("dim-more").addEventListener("click", () => { dimAll = !dimAll; renderStats(); });
   $("speed-more").addEventListener("click", () => { speedAll = !speedAll; renderStats(); });

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"sort"
 
@@ -11,8 +12,10 @@ import (
 
 // SessionDetail is one session's replies, request by request.
 type SessionDetail struct {
-	Session  engine.Session   `json:"session"`
-	Requests []engine.Request `json:"requests"`
+	Session    engine.Session   `json:"session"`
+	Requests   []engine.Request `json:"requests"`
+	Transcript bool             `json:"transcript,omitzero"`
+	ProjectDir bool             `json:"projectDir,omitzero"`
 	// From says where the requests came from: "log" (the session's log
 	// read again, its whole history) or "memory" (what code-speed read
 	// since it started, for agents kept in databases)
@@ -34,10 +37,12 @@ func (c *collector) Response(r usage.Response) {
 func (c *collector) Quota(usage.Quota)      {}
 func (c *collector) Agent(usage.AgentState) {}
 
-// Session returns a session's detail, or false for a session the engine
-// doesn't know: only sessions code-speed found itself are read, never an
-// arbitrary path.
-func (s *Service) Session(agent string) (SessionDetail, bool) {
+// Session returns detail from a configured session log or the live engine.
+func (s *Service) Session(ctx context.Context, agent string) (SessionDetail, bool) {
+	if log, err := s.localSession(ctx, agent, false); err == nil {
+		log.detail.ProjectDir = localProjectDir(log.cwd)
+		return log.detail, true
+	}
 	e := s.Monitor().Engine
 	st, known := e.SessionState(agent)
 	mem := e.SessionRequests(agent)

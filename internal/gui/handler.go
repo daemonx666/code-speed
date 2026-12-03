@@ -270,8 +270,9 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		}
 		writeJSON(w, s.Monitor().Engine.Sessions(since.UnixMilli()))
 	})
+	sessionAPI(mux, s)
 	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
-		d, ok := s.Session(r.URL.Query().Get("id"))
+		d, ok := s.Session(r.Context(), r.URL.Query().Get("id"))
 		if !ok {
 			http.Error(w, "no such session", http.StatusNotFound)
 			return
