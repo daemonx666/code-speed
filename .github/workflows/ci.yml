@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      base_ref:
+        type: string
+        required: true
+      price_artifact:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -19,6 +27,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base_ref || '' }}
+          persist-credentials: false
+      - name: Install candidate pricing for CI
+        if: inputs.price_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.price_artifact }}
+          path: internal/pricing
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod

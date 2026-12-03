@@ -1,0 +1,174 @@
+name: Sync pricing and release
+
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push and publish a patch release when pricing changes
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: price-table-release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.prices.outputs.changed }}
+      base: ${{ steps.prices.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Download and validate the upstream price table
+        id: prices
+        env:
+          PRICES_URL: https://raw.githubusercontent.com/zoefix/agent-speed/main/spec/assets/prices.json
+          PRICES_MIRROR: https://cdn.jsdelivr.net/gh/zoefix/agent-speed@main/spec/assets/prices.json
+        run: |
+          candidate="$RUNNER_TEMP/prices.json"
+          download() {
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --max-filesize 1048576 --max-time 30 --retry 2 --output "$candidate" "$1"
+          }
+          download "$PRICES_URL" || download "$PRICES_MIRROR"
+          changed="$(go run ./build/checkprices "$candidate")"
+          case "$changed" in
+            true|false) ;;
+            *) echo "::error::Unexpected result from price check"; exit 1 ;;
+          esac
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "base=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$changed" == false ]]; then
+            echo "The upstream price table has no model or pricing changes." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: steps.prices.outputs.changed == 'true'
+        with:
+          name: candidate-prices
+          path: ${{ runner.temp }}/prices.json
+          if-no-files-found: error
+          retention-days: 7
+
+  ci:
+    needs: check
+    if: needs.check.outputs.changed == 'true'
+    uses: ./.github/workflows/ci.yml
+    with:
+      base_ref: ${{ needs.check.outputs.base }}
+      price_artifact: candidate-prices
+
+  push:
+    needs: [check, ci]
+    # Keep scheduled checks available while pausing pushes and releases.
+    if: needs.ci.result == 'success' && vars.PRICE_RELEASE_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.commit.outputs.tag }}
+      sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.check.outputs.base }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-prices
+          path: internal/pricing
+      - name: Push the tested price table and next patch tag
+        id: commit
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          TESTED_BASE: ${{ needs.check.outputs.base }}
+        shell: bash
+        run: |
+          git fetch --tags origin "refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          if [[ "$(git rev-parse "refs/remotes/origin/$DEFAULT_BRANCH")" != "$TESTED_BASE" ]]; then
+            echo "::error::The default branch changed during CI. Run again to test the new base."
+            exit 1
+          fi
+
+          latest="$(git tag --list 'v*' --sort=-version:refname | awk '/^v[0-9]+\.[0-9]+\.[0-9]+$/ && !seen++ {print}')"
+          if [[ ! "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::No stable release tag was found."
+            exit 1
+          fi
+          tag="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((10#${BASH_REMATCH[3]} + 1))"
+          version="$(jq -er '.version' internal/pricing/prices.json)"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- internal/pricing/prices.json
+          git commit -m "Update bundled price table to v$version"
+          git tag "$tag"
+          git push --atomic origin "HEAD:refs/heads/$DEFAULT_BRANCH" "refs/tags/$tag"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: push
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.push.outputs.tag }}
+      TESTED_SHA: ${{ needs.push.outputs.sha }}
+    steps:
+      - name: Build and publish the tested tag
+        run: |
+          run_id="$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/dispatches" -f "ref=$TAG" --jq '.workflow_run_id')"
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "Release workflow for $TAG at $TESTED_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id" >> "$GITHUB_STEP_SUMMARY"
+          gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --interval 20 --exit-status
+
+  alert:
+    needs: [check, ci, push, release]
+    if: always() && contains(needs.*.result, 'failure')
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CHECK_RESULT: ${{ needs.check.result }}
+      CI_RESULT: ${{ needs.ci.result }}
+      PUSH_RESULT: ${{ needs.push.result }}
+      RELEASE_RESULT: ${{ needs.release.result }}
+    steps:
+      - name: Open or update the pricing automation alert
+        run: |
+          title="Automatic model pricing release failed"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          body="$RUNNER_TEMP/price-release-alert.md"
+          printf 'Pricing automation failed in [run %s](%s).\n\nCheck: %s\nCI: %s\nPush: %s\nRelease: %s\n' \
+            "$GITHUB_RUN_ID" "$run" "$CHECK_RESULT" "$CI_RESULT" "$PUSH_RESULT" "$RELEASE_RESULT" > "$body"
+          echo "::error::Pricing automation failed. $run"
+          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search '"Automatic model pricing release failed" in:title' --json number,title \
+            | jq -r --arg title "$title" 'map(select(.title == $title)) | first | .number // empty')"
+          if [[ -n "$issue" ]]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body"
+          fi

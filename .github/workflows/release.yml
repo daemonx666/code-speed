@@ -8,12 +8,26 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  validate:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Require a version tag for dispatch
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != tag || ! "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Dispatch this release on a stable version tag."
+            exit 1
+          fi
+
   cli:
+    needs: validate
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
@@ -30,6 +44,7 @@ jobs:
             dist/*.zip
 
   macos:
+    needs: validate
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -46,6 +61,7 @@ jobs:
             dist/*.zip
 
   windows:
+    needs: validate
     # WebView2 needs no cgo, so Windows cross-compiles; NSIS builds the
     # installer. With SignPath set up (secret SIGNPATH_API_TOKEN, variables
     # SIGNPATH_ORG_ID, SIGNPATH_PROJECT, SIGNPATH_POLICY, SIGNPATH_CONFIG_EXE,
@@ -138,6 +154,7 @@ jobs:
             dist/*-portable.zip
 
   linux:
+    needs: validate
     # the webview links through cgo, so each arch builds on its own runner;
     # 22.04 keeps the glibc floor low
     strategy:
