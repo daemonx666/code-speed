@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"net/http"
 	"runtime"
@@ -182,6 +183,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	GET  /api/activity           the last 53 weeks, day by day, with streaks
 //	GET  /api/settings           settings and the agents that can be read
 //	POST /api/prices/sync        fetch a newer price table now
+//	POST /api/prices/reprice     recompute archived costs from the source logs
 //	POST /api/settings           save settings (JSON body)
 //	POST /api/locale             the page's own language, for "auto"
 //	POST /api/quit               quit the app
@@ -369,6 +371,24 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			v.SyncErr = err.Error()
 		}
 		writeJSON(w, v)
+	})
+	mux.HandleFunc("/api/prices/reprice", func(w http.ResponseWriter, r *http.Request) {
+		body := struct {
+			Months int `json:"months"`
+		}{Months: 1}
+		if !post(w, r, &body) {
+			return
+		}
+		result, err := s.RepriceHistory(r.Context(), body.Months)
+		if errors.Is(err, service.ErrRepriceMonths) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, result)
 	})
 	mux.HandleFunc("/api/update/install", func(w http.ResponseWriter, r *http.Request) {
 		if !post(w, r, nil) {

@@ -207,6 +207,15 @@ function tipRows(title, rows, total) {
 
 function applyI18n() {
   for (const e of document.querySelectorAll("[data-i18n]")) e.textContent = t(e.dataset.i18n);
+  const repriceMonths = $("price-reprice-months");
+  if (repriceMonths.options.length === 1) {
+    for (let months = 2; months <= 12; months++) {
+      repriceMonths.add(new Option("", String(months)));
+    }
+  }
+  for (const option of repriceMonths.options) {
+    option.textContent = t(option.value === "1" ? "priceReprice.month" : "priceReprice.months", { n: option.value });
+  }
   // icon buttons: their name for screen readers and the tooltip
   for (const e of document.querySelectorAll("[data-i18n-label]")) {
     e.setAttribute("aria-label", t(e.dataset.i18nLabel));
@@ -1634,18 +1643,51 @@ $("set-status-auto").addEventListener("change", async (e) => {
   await saving;
   refreshStatus();
 });
+let priceSyncing = false;
+let historyRepricing = false;
+function renderPriceActions() {
+  $("price-sync-now").disabled = priceSyncing || historyRepricing;
+  $("price-reprice").disabled = priceSyncing || historyRepricing || !snap?.ready;
+  $("price-reprice-months").disabled = historyRepricing;
+}
 $("set-price-sync").addEventListener("change", (e) => changeSetting({ priceSync: e.target.checked }));
-$("price-sync-now").addEventListener("click", async (e) => {
-  e.target.disabled = true;
+$("price-sync-now").addEventListener("click", async () => {
+  priceSyncing = true;
+  renderPriceActions();
   $("price-sync-status").textContent = t("priceSync.checking");
   try {
     const r = await post("/api/prices/sync");
     settingsView = { ...settingsView, ...r };
+    if (r.changed && snap) snap.ready = false;
     renderPriceSync(settingsView, r.syncError ? t("priceSync.failed") : r.changed ? t("priceSync.updated") : t("priceSync.upToDate"));
   } catch (err) {
     $("price-sync-status").textContent = String(err).replace(/^Error: /, "");
   }
-  e.target.disabled = false;
+  priceSyncing = false;
+  renderPriceActions();
+});
+$("price-reprice").addEventListener("click", async () => {
+  if (historyRepricing || priceSyncing || !snap?.ready) return;
+  const status = $("price-reprice-status");
+  historyRepricing = true;
+  renderPriceActions();
+  delete status.dataset.tip;
+  status.textContent = t("priceReprice.running");
+  try {
+    const months = Number($("price-reprice-months").value);
+    const result = await post("/api/prices/reprice", { months });
+    const key = result.changed ? "changed" : result.checked ? "unchanged" : result.skipped ? "unmatched" : "empty";
+    const message = [t("priceReprice." + key, result)];
+    if (result.skipped) message.push(t("priceReprice.skipped", result));
+    status.textContent = message.join(" · ");
+    if (result.backup) tipText(status, t("priceReprice.backup", { path: result.backup }));
+    if (result.changed && prefs.tab === "stats") await refreshPeriod(true);
+  } catch (err) {
+    status.textContent = t("priceReprice.failed", { error: err.message.trim() });
+  } finally {
+    historyRepricing = false;
+    renderPriceActions();
+  }
 });
 $("set-wsl").addEventListener("change", (e) => changeSetting({ wsl: e.target.checked }));
 $("set-homes").addEventListener("change", (e) => changeSetting({ homes: lines(e.target.value) }));
@@ -1707,6 +1749,7 @@ for (const [id, key] of [["set-language", "language"], ["set-menubar", "menuBar"
 function render(s) {
   for (const src of s.sources || []) sourceInfo[src.id] = { label: src.label, color: src.color };
   $("loading").hidden = s.ready;
+  renderPriceActions();
   if (!s.ready) {
     $("loading-text").textContent = t("loading", { done: s.seedDone, total: s.seedTotal || "…" });
     return;

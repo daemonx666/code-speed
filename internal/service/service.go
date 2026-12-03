@@ -28,11 +28,12 @@ import (
 type Service struct {
 	Version string
 
-	mu       sync.Mutex
-	settings settings.Settings
-	mon      *monitor.Monitor
-	cancel   context.CancelFunc
-	ready    *atomic.Bool
+	mu        sync.Mutex
+	repriceMu sync.Mutex
+	settings  settings.Settings
+	mon       *monitor.Monitor
+	cancel    context.CancelFunc
+	ready     *atomic.Bool
 	// SettingsError is why the settings file couldn't be read, if it couldn't
 	SettingsError error
 	// OnSettings is called after the settings change (the tray relabels)
@@ -150,7 +151,7 @@ func (s *Service) Stop() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.mon.SaveHistory(time.Now())
+	s.mon.CloseHistory(time.Now())
 }
 
 // Monitor is the monitor now running.
@@ -174,6 +175,41 @@ func (s *Service) Settings() settings.Settings {
 	return s.settings
 }
 
+// ErrRepriceMonths indicates a requested window outside one to twelve months.
+var ErrRepriceMonths = errors.New("history window must be between 1 and 12 months")
+
+// RepriceHistory replays archived usage in the selected window using the active price table.
+func (s *Service) RepriceHistory(ctx context.Context, months int) (engine.RepriceResult, error) {
+	if months < 1 || months > 12 {
+		return engine.RepriceResult{}, ErrRepriceMonths
+	}
+	if !s.repriceMu.TryLock() {
+		return engine.RepriceResult{}, errors.New("history repricing is already running")
+	}
+	defer s.repriceMu.Unlock()
+
+	s.mu.Lock()
+	m, ready := s.mon, s.ready.Load()
+	s.mu.Unlock()
+	if !ready {
+		return engine.RepriceResult{}, errors.New("history is still loading")
+	}
+	now := time.Now()
+	replay, since, sources := m.Engine.HistoryReplay(now, months)
+	if len(sources) == 0 {
+		return engine.RepriceResult{}, nil
+	}
+	if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
+		return engine.RepriceResult{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.mon != m {
+		return engine.RepriceResult{}, errors.New("the settings changed during repricing; try again")
+	}
+	return m.SaveRepricedHistory(ctx, replay, since, now)
+}
+
 // Reload reads the plugins and custom prices again and restarts the
 // monitor with them. Responses already in the history file keep the price
 // they had.
@@ -182,7 +218,7 @@ func (s *Service) Reload() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.mon.SaveHistory(time.Now())
+	s.mon.CloseHistory(time.Now())
 	s.Plugins = plugin.LoadAll()
 	s.mon, s.ready = s.newMonitor(), &atomic.Bool{}
 	running := s.cancel != nil
@@ -223,7 +259,7 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 		if s.cancel != nil {
 			s.cancel()
 		}
-		s.mon.SaveHistory(time.Now())
+		s.mon.CloseHistory(time.Now())
 		s.mon, s.ready = s.newMonitor(), &atomic.Bool{}
 		if moved {
 			for _, src := range movedSources(n, before, extraOf(n)) {

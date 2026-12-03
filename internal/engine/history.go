@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -95,25 +96,36 @@ func (e *Engine) LoadHistory(path string) error {
 // counted again. Written to a temporary file and renamed over the old.
 func (e *Engine) SaveHistory(path string, nowMs int64) error {
 	e.mu.Lock()
-	today := e.dayOf(nowMs)
-	yesterday := time.UnixMilli(nowMs).In(e.loc).AddDate(0, 0, -1).Format("2006-01-02")
-	h := historyFile{Version: historyVersion, Closed: map[usage.Source]string{}}
-	for src, c := range e.closed {
-		h.Closed[src] = c
-	}
+	defer e.mu.Unlock()
+
+	yesterday := time.UnixMilli(nowMs).In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
+	h := e.history(yesterday)
 	for _, src := range e.activeSources() {
 		if h.Closed[src] < yesterday {
 			h.Closed[src] = yesterday
 		}
 	}
+	if err := writeHistory(path, h); err != nil {
+		return err
+	}
+	e.closed = h.Closed
+	return nil
+}
+
+// history builds a file snapshot through the given day with e.mu held.
+func (e *Engine) history(through string) historyFile {
+	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed)}
 	for date, d := range e.days {
-		if date < today {
+		if date <= through {
 			h.Days = append(h.Days, d)
 		}
 	}
 	sort.Slice(h.Days, func(i, j int) bool { return h.Days[i].date < h.Days[j].date })
+	return h
+}
+
+func writeHistory(path string, h historyFile) error {
 	b, err := json.Marshal(h)
-	e.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -124,17 +136,7 @@ func (e *Engine) SaveHistory(path string, nowMs int64) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		return err
-	}
-	e.mu.Lock()
-	for src, c := range h.Closed {
-		if c > e.closed[src] {
-			e.closed[src] = c
-		}
-	}
-	e.mu.Unlock()
-	return nil
+	return os.Rename(tmp, path)
 }
 
 // SeedSince is where reading the logs starts: the day after the earliest

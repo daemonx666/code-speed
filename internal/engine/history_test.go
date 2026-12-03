@@ -51,6 +51,66 @@ func TestHistoryKeepsClosedDaysAndSkipsThemOnReread(t *testing.T) {
 	}
 }
 
+func TestHistoryReplayWindowClampsToMonthEnd(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*60*60)
+	now := time.Date(2028, time.March, 30, 18, 0, 0, 0, time.UTC)
+	e := New(pricing.Bundled, loc)
+	edge := time.Date(2028, time.February, 29, 12, 0, 0, 0, loc)
+	older := resp("older", "/f", 0, edge.AddDate(0, 0, -1).UnixMilli(), 100)
+	boundary := resp("boundary", "/f", 0, edge.UnixMilli(), 100)
+	e.Response(older)
+	e.Response(boundary)
+	if err := e.SaveHistory(filepath.Join(t.TempDir(), "history.json"), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	replay, since, sources := e.HistoryReplay(now, 1)
+	if !sources[boundary.Source] || since.Format(time.RFC3339) != "2028-02-29T00:00:00+08:00" {
+		t.Fatalf("window starts at %v, sources %v", since, sources)
+	}
+	replay.Response(older)
+	replay.Response(boundary)
+	if view := replay.Period(now.UnixMilli(), PeriodAll); view.Requests != 1 || view.HistoryFrom != "2028-02-29" {
+		t.Fatalf("replay includes dates outside the window: %d requests, first date %s", view.Requests, view.HistoryFrom)
+	}
+}
+
+func TestRepriceHistoryRestoresCostsWhenSaveFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history.json")
+	now := time.UnixMilli(at(14, 12))
+	response := resp("old", "/f", at(12, 9)-2000, at(12, 9), 100)
+	response.Model = "gpt-6.2-astra"
+	old := New(pricing.Bundled, time.UTC)
+	old.Response(response)
+	if err := old.SaveHistory(path, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	before := old.Period(now.UnixMilli(), PeriodAll).Agg
+	if before.CostMicro == 0 {
+		t.Fatal("expected a priced response")
+	}
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	replay := New(pricing.Bundled, time.UTC)
+	replay.Response(response)
+	day := replay.days["2026-11-12"]
+	day.bySource[response.Source].CostMicro--
+	if _, err := old.RepriceHistory(t.Context(), replay, path, now.AddDate(0, -1, 0), now); err == nil {
+		t.Fatal("expected the archive write to fail")
+	}
+	if got := old.Period(now.UnixMilli(), PeriodAll).Agg; got != before {
+		t.Fatalf("live archive changed after failed save: %+v", got)
+	}
+	reopened := New(pricing.Bundled, time.UTC)
+	if err := reopened.LoadHistory(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := reopened.Period(now.UnixMilli(), PeriodAll).Agg; got != before {
+		t.Fatalf("saved archive changed after failed save: %+v", got)
+	}
+}
+
 func TestUnreadableHistoryIsSetAside(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.json")
 	os.WriteFile(path, []byte("{not json"), 0o600)

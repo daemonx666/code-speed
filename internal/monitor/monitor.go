@@ -8,6 +8,7 @@ package monitor
 
 import (
 	"context"
+	"errors"
 	"log"
 	"runtime"
 	"runtime/debug"
@@ -42,6 +43,9 @@ type Monitor struct {
 	mu    sync.Mutex
 	tails map[string]*source.Tail
 
+	historyMu sync.Mutex
+	retired   bool
+
 	// HistoryPath is where finished days are kept; "" keeps none
 	HistoryPath string
 	seedTotal   atomic.Int64
@@ -55,7 +59,31 @@ func (m *Monitor) SeedProgress() (done, total int64) {
 
 // SaveHistory writes the finished days, when there is a history file.
 func (m *Monitor) SaveHistory(now time.Time) {
-	if m.HistoryPath == "" {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	m.saveHistory(now)
+}
+
+// CloseHistory saves once and prevents a canceled monitor from writing again.
+func (m *Monitor) CloseHistory(now time.Time) {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	m.saveHistory(now)
+	m.retired = true
+}
+
+// SaveRepricedHistory publishes a replay only while this monitor owns history.
+func (m *Monitor) SaveRepricedHistory(ctx context.Context, replay *engine.Engine, since, now time.Time) (engine.RepriceResult, error) {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	if m.retired {
+		return engine.RepriceResult{}, errors.New("history monitor has stopped")
+	}
+	return m.Engine.RepriceHistory(ctx, replay, m.HistoryPath, since, now)
+}
+
+func (m *Monitor) saveHistory(now time.Time) {
+	if m.retired || m.HistoryPath == "" {
 		return
 	}
 	if err := m.Engine.SaveHistory(m.HistoryPath, now.UnixMilli()); err != nil {
@@ -129,7 +157,38 @@ func historyStart(now time.Time) time.Time {
 // or forked session) still counts once, through the shared dedup set,
 // though which of the two files it is credited to may vary.
 func (m *Monitor) Seed(now time.Time) int {
-	since := m.Engine.SeedSince(now)
+	count := m.seed(context.Background(), m.Engine.SeedSince(now), now)
+	m.SaveHistory(now)
+	// The history's lines are garbage now. Give the memory back to the OS.
+	debug.FreeOSMemory()
+	return count
+}
+
+// ReplayHistory feeds a separate engine from the same enabled inputs that
+// have archived usage, leaving the running monitor's offsets untouched.
+func (m *Monitor) ReplayHistory(ctx context.Context, e *engine.Engine, sources map[usage.Source]bool, since, now time.Time) error {
+	var roots []source.Root
+	for _, root := range m.roots {
+		if sources[root.Source] {
+			roots = append(roots, root)
+		}
+	}
+	pollers := map[usage.Source]source.Poller{}
+	for _, p := range m.pollers {
+		if sources[p.src] {
+			if spec, ok := source.Lookup(p.src); ok && spec.Poller != nil {
+				pollers[p.src] = spec.Poller()
+			}
+		}
+	}
+	NewWith(e, roots, pollers).seed(ctx, since, now)
+	return ctx.Err()
+}
+
+func (m *Monitor) seed(ctx context.Context, since, now time.Time) int {
+	if ctx.Err() != nil {
+		return 0
+	}
 	found := source.Discover(m.roots, since)
 	m.seedTotal.Store(int64(len(found)))
 	m.seedDone.Store(0)
@@ -139,34 +198,39 @@ func (m *Monitor) Seed(now time.Time) int {
 	work := make(chan *source.Tail)
 	var wg sync.WaitGroup
 	for range min(runtime.NumCPU(), seedWorkers) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			for t := range work {
+				if ctx.Err() != nil {
+					return
+				}
 				if t.Read(m.dedup, m.Engine) == nil {
 					m.Engine.Agent(t.Parser.State())
 				}
 				m.seedDone.Add(1)
 			}
-		}()
+		})
 	}
+queue:
 	for _, f := range found {
 		if _, ok := m.tails[f.Path]; ok {
 			continue
 		}
 		t := source.NewTail(f, m.dedup, m.Engine)
 		m.tails[f.Path] = t
-		work <- t
+		select {
+		case work <- t:
+		case <-ctx.Done():
+			break queue
+		}
 	}
 	close(work)
 	wg.Wait()
 	for _, p := range m.pollers {
-		m.poll(context.Background(), p, now, since)
+		if ctx.Err() != nil {
+			break
+		}
+		m.poll(ctx, p, now, since)
 	}
-	m.SaveHistory(now)
-	// the history's lines are garbage now: give the memory back at once
-	// rather than when the scavenger gets to it
-	debug.FreeOSMemory()
 	return len(found)
 }
 

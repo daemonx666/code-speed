@@ -285,6 +285,11 @@
       <label class="field"><span data-i18n="priceSync.label"></span><input id="set-price-sync" type="checkbox" class="switch" role="switch" aria-describedby="price-sync-note"></label>
       <div class="row between"><span id="price-sync-status" class="muted small" role="status"></span><button id="price-sync-now" class="btn" type="button" data-i18n="priceSync.now"></button></div>
       <p id="price-sync-note" class="muted small" data-i18n="priceSync.note"></p>
+      <label class="field" for="price-reprice-months">
+        <span data-i18n="priceReprice.range"></span>
+        <select id="price-reprice-months" name="months"><option value="1" selected>Past month</option></select>
+      </label>
+      <div class="row between"><span id="price-reprice-status" class="muted small" role="status"></span><button id="price-reprice" class="btn" type="button" data-i18n="priceReprice.run" disabled></button></div>
     </div>
 
     <div class="card">

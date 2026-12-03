@@ -3,6 +3,7 @@ package gui
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/daemonx666/code-speed/internal/engine"
+	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/service"
 	"github.com/daemonx666/code-speed/internal/settings"
 	_ "github.com/daemonx666/code-speed/internal/source"
@@ -96,6 +98,122 @@ func TestHandler(t *testing.T) {
 	case <-quit:
 	case <-time.After(2 * time.Second):
 		t.Fatal("POST /api/quit did not quit")
+	}
+}
+
+func TestRepriceHistory(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("CODE_SPEED_HOME", data)
+	home := t.TempDir()
+	setHome(t, home)
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	sessions := filepath.Join(home, ".codex", "sessions")
+	if err := os.MkdirAll(sessions, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 12, 0, 0, 0, now.Location())
+	writeLog := func(name string, date time.Time, model string) {
+		t.Helper()
+		at := date.Format(time.RFC3339)
+		text := fmt.Sprintf(`{"timestamp":%q,"type":"session_meta","payload":{"id":%q,"cwd":"/work/test","model_provider":"openai"}}
+{"timestamp":%q,"type":"turn_context","payload":{"model":%q,"effort":"high"}}
+{"timestamp":%q,"type":"token_usage_record","payload":{"response_id":%q,"usage":{"input_tokens":1000,"output_tokens":100}}}
+`, at, name, at, model, at, name)
+		if err := os.WriteFile(filepath.Join(sessions, name+".jsonl"), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const known, unknown = "gpt-6.2-astra", "private-reprice-model"
+	yesterday, older := today.AddDate(0, 0, -1), today.AddDate(0, 0, -2)
+	writeLog("known", yesterday, known)
+	writeLog("new", yesterday, unknown)
+	writeLog("older", older, unknown)
+	writeLog("two-months-old", today.AddDate(0, -2, 0), unknown)
+	writeLog("over-a-year-old", today.AddDate(0, -13, 0), unknown)
+	svc := service.New("reprice-test")
+	svc.SeedNow()
+
+	// A late record makes this archive date impossible to reconcile.
+	writeLog("late", older, unknown)
+	h := Handler(svc, nil, nil)
+	prices := `{"models":[{"id":"gpt-6.2-astra","prices":{"input":3,"output":10}},{"id":"private-reprice-model","prices":{"input":2,"output":20}}]}`
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices", strings.NewReader(prices)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save prices: %d %s", rec.Code, rec.Body)
+	}
+	svc.SeedNow()
+
+	history := filepath.Join(data, "history.json")
+	before, err := os.ReadFile(history)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(body string) engine.RepriceResult {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices/reprice", strings.NewReader(body)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reprice: %d %s", rec.Code, rec.Body)
+		}
+		var result engine.RepriceResult
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := run("{}")
+	if result.Checked != 1 || result.Changed != 1 || result.Skipped != 1 || result.Backup == "" {
+		t.Fatalf("reprice: %+v", result)
+	}
+	backup, err := os.ReadFile(result.Backup)
+	if err != nil || !bytes.Equal(before, backup) {
+		t.Fatalf("backup differs from the initial archive: %v", err)
+	}
+
+	check := func(view engine.PeriodView) {
+		t.Helper()
+		if view.Requests != 5 || view.CostMicro != 8_000 || view.Unpriced != 3 {
+			t.Fatalf("recalculated history: %+v", view.Agg)
+		}
+		for _, row := range view.ByModel {
+			if (row.Name != known && row.Name != unknown) || row.CostMicro != 4_000 {
+				t.Fatalf("recalculated model: %+v", row)
+			}
+		}
+		if len(view.ByProject) != 1 || view.ByProject[0].CostMicro != 8_000 ||
+			len(view.ByEffort) != 1 || view.ByEffort[0].CostMicro != 8_000 {
+			t.Fatal("project and effort did not receive the new costs")
+		}
+	}
+	var view engine.PeriodView
+	get(t, h, "/api/period?p=all", &view)
+	check(view)
+	reopened := engine.New(pricing.Bundled, now.Location())
+	if err := reopened.LoadHistory(history); err != nil {
+		t.Fatal(err)
+	}
+	check(reopened.Period(now.UnixMilli(), engine.PeriodAll))
+	if repeat := run(`{"months":1}`); repeat.Checked != 1 || repeat.Changed != 0 || repeat.Skipped != 1 || repeat.Backup != "" {
+		t.Fatalf("rerun: %+v", repeat)
+	}
+	if year := run(`{"months":12}`); year.Checked != 2 || year.Changed != 1 || year.Skipped != 1 {
+		t.Fatalf("one year: %+v", year)
+	}
+	get(t, h, "/api/period?p=all", &view)
+	if view.Requests != 5 || view.CostMicro != 12_000 || view.Unpriced != 2 {
+		t.Fatalf("history after one year: %+v", view.Agg)
+	}
+	for _, invalid := range []string{`{"months":0}`, `{"months":13}`} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/prices/reprice", strings.NewReader(invalid)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid window %s: %d %s", invalid, rec.Code, rec.Body)
+		}
 	}
 }
 
