@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/usage"
 )
 
@@ -62,14 +63,23 @@ func reasonCount(reasons map[pricingReason]int64) int64 {
 	return count
 }
 
-func addUnpriced(issues []UnpricedIssue, key datedModel, reasons map[pricingReason]int64, remainder int64, fallback string) []UnpricedIssue {
+func addUnpriced(issues []UnpricedIssue, key datedModel, reasons map[pricingReason]int64, remainder int64, fallback pricingReason) []UnpricedIssue {
 	for reason, n := range reasons {
 		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, n, reason.code, reason.detail})
 	}
 	if remainder > 0 {
-		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, remainder, fallback, ""})
+		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, remainder, fallback.code, fallback.detail})
 	}
 	return issues
+}
+
+// An explicit catalog rule can explain the model even without a matching log.
+func (e *Engine) pricingFallback(model, otherwise string) pricingReason {
+	code, detail := e.prices.ExplainUnpriced(usage.Response{Model: model})
+	if code == "catalog_rule" || code == pricing.ReasonNoPublicRate {
+		return pricingReason{code, detail}
+	}
+	return pricingReason{code: otherwise}
 }
 
 func (e *Engine) diagnoseUnpriced(replay *Engine, span DiagnosisRange, repriceFrom, today string, matched map[daySource]bool) []UnpricedIssue {
@@ -93,32 +103,27 @@ func (e *Engine) diagnoseUnpriced(replay *Engine, span DiagnosisRange, repriceFr
 				if n > row.Unpriced {
 					reasons, n = nil, 0
 				}
-				issues = addUnpriced(issues, key, reasons, row.Unpriced-n, "request_detail_unavailable")
+				issues = addUnpriced(issues, key, reasons, row.Unpriced-n, e.pricingFallback(model.Model, "request_detail_unavailable"))
 				continue
 			}
 			if date > e.closed[model.Source] || !matched[daySource{date, model.Source}] {
-				code, detail := e.prices.ExplainUnpriced(usage.Response{Model: model.Model})
-				if code == "catalog_rule" {
-					issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, row.Unpriced, code, detail})
-				} else {
-					reason := "log_evidence_unavailable"
-					if date < repriceFrom {
-						reason = "outside_reprice_window"
-					}
-					issues = addUnpriced(issues, key, nil, row.Unpriced, reason)
+				reason := "log_evidence_unavailable"
+				if date < repriceFrom {
+					reason = "outside_reprice_window"
 				}
+				issues = addUnpriced(issues, key, nil, row.Unpriced, e.pricingFallback(model.Model, reason))
 				continue
 			}
 			replayed := replay.days[date].byModel[model]
 			reasons := historical[key]
 			if replayed.Unpriced == 0 {
-				issues = addUnpriced(issues, key, nil, row.Unpriced, "priced_now")
+				issues = addUnpriced(issues, key, nil, row.Unpriced, pricingReason{code: "priced_now"})
 			} else if row.Unpriced == row.Requests && reasonCount(reasons) == replayed.Unpriced {
-				issues = addUnpriced(issues, key, reasons, row.Unpriced-replayed.Unpriced, "priced_now")
+				issues = addUnpriced(issues, key, reasons, row.Unpriced-replayed.Unpriced, pricingReason{code: "priced_now"})
 			} else {
 				// The archive keeps counts but cannot identify the subset
 				// that was unpriced when the day was originally saved.
-				issues = addUnpriced(issues, key, nil, row.Unpriced, "request_detail_unavailable")
+				issues = addUnpriced(issues, key, nil, row.Unpriced, e.pricingFallback(model.Model, "request_detail_unavailable"))
 			}
 		}
 	}

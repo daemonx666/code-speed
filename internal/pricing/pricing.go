@@ -273,10 +273,11 @@ const (
 
 // Resolution is a model id matched against the table.
 type Resolution struct {
-	Kind   Kind
-	Model  *Model
-	Fast   bool   // the id itself selects fast mode
-	Reason string // why it is unknown, when the table says
+	Kind         Kind
+	Model        *Model
+	Fast         bool   // the id itself selects fast mode
+	Reason       string // why it is unknown, when the table says
+	noPublicRate bool
 }
 
 var bracketGroup = regexp.MustCompile(`\[[^\]]*\]`)
@@ -310,7 +311,9 @@ func (t *Table) Resolve(model, provider string) Resolution {
 			return Resolution{Kind: Priced, Model: m, Fast: fast}, true
 		}
 		if r, ok := t.unknownExact[key]; ok {
-			return Resolution{Kind: Unknown, Reason: r}, true
+			// The catalog marks this internal reviewer as having no public
+			// API rate. Other unknown entries include aliases and routers.
+			return Resolution{Kind: Unknown, Reason: r, noPublicRate: key == "codex-auto-review"}, true
 		}
 		for _, u := range t.unknownPrefix {
 			if strings.HasPrefix(key, u.value) {
@@ -524,6 +527,9 @@ func (t *Table) CostOf(model, provider string, tk usage.Tokens, fast bool, atMs 
 	return Cost{Known: true, Pico: p, Micro: (p + 500_000) / 1_000_000, Tier: tierIdx}
 }
 
+// ReasonNoPublicRate identifies catalogued usage without a public API rate.
+const ReasonNoPublicRate = "no_public_rate"
+
 // ExplainUnpriced gives the reason a response has no price in this table.
 // The caller has already checked that ResponseCost reports an unknown price.
 func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
@@ -531,6 +537,9 @@ func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
 		return "missing_model", ""
 	}
 	res := t.Resolve(r.Model, r.Provider)
+	if res.noPublicRate {
+		return ReasonNoPublicRate, res.Reason
+	}
 	if res.Reason == "no fast-mode price" || (res.Kind == Priced && r.Fast && res.Model.fast == nil) {
 		return "missing_fast_price", ""
 	}

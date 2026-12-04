@@ -1912,19 +1912,29 @@ function showPriceReview(review) {
   const span = review.diagnosis;
   $("price-review-diagnosis-dates").textContent = span.from === span.through ? span.from : `${span.from} – ${span.through}`;
   const total = unpriced.reduce((sum, issue) => sum + issue.count, 0);
-  const backfill = unpriced.reduce((sum, issue) => sum + (issue.reason === "priced_now" ? issue.count : 0), 0);
   const summary = $("price-review-diagnosis-summary");
   summary.hidden = total === 0;
-  summary.textContent = t("priceReview.diagnosisSummary", { n: total.toLocaleString(LANG), priced: backfill.toLocaleString(LANG) });
+  summary.textContent = t("priceReview.diagnosisSummary", { n: total.toLocaleString(LANG) });
   $("price-review-unpriced-empty").hidden = total > 0;
-  $("price-review-unpriced").replaceChildren(...unpriced.map((issue) => {
-    const autoReview = issue.reason === "catalog_rule" && issue.source === "codex" && issue.model === "codex-auto-review";
-    return reviewItem(
-      `${issue.model} · ${label(issue.source)}`,
-      t("priceReview.issueMeta", issue),
-      autoReview ? t("priceReview.codexAutoReview") : issue.detail || t("priceReview.reason." + issue.reason),
-    );
-  }));
+
+  const groups = {
+    missing: unpriced.filter((issue) => issue.reason !== "priced_now" && issue.reason !== "no_public_rate"),
+    backfill: unpriced.filter((issue) => issue.reason === "priced_now"),
+    "no-public-rate": unpriced.filter((issue) => issue.reason === "no_public_rate"),
+  };
+  for (const [id, issues] of Object.entries(groups)) {
+    const count = issues.reduce((sum, issue) => sum + issue.count, 0);
+    $(`price-review-${id}-group`).hidden = count === 0;
+    $(`price-review-${id}-title`).textContent = t(`priceReview.group.${id}`, { n: count.toLocaleString(LANG) });
+    $(`price-review-${id}-list`).replaceChildren(...issues.map((issue) => {
+      const autoReview = issue.reason === "no_public_rate" && issue.model === "codex-auto-review";
+      return reviewItem(
+        `${issue.model} · ${label(issue.source)}`,
+        t("priceReview.issueMeta", issue),
+        autoReview ? t("priceReview.codexAutoReview") : issue.detail || t("priceReview.reason." + issue.reason),
+      );
+    }));
+  }
   const skips = review.skips || [];
   $("price-review-skip-section").hidden = skips.length === 0;
   $("price-review-skips").replaceChildren(...skips.map((skip) => reviewItem(

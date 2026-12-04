@@ -434,7 +434,18 @@
         </div>
         <p id="price-review-diagnosis-summary" class="price-review-note"></p>
         <p id="price-review-unpriced-empty" class="price-review-note" data-i18n="priceReview.noUnpriced"></p>
-        <ul id="price-review-unpriced" class="price-review-list"></ul>
+        <section id="price-review-missing-group" aria-labelledby="price-review-missing-title" hidden>
+          <h3 id="price-review-missing-title" class="price-review-note"></h3>
+          <ul id="price-review-missing-list" class="price-review-list"></ul>
+        </section>
+        <section id="price-review-backfill-group" aria-labelledby="price-review-backfill-title" hidden>
+          <h3 id="price-review-backfill-title" class="price-review-note"></h3>
+          <ul id="price-review-backfill-list" class="price-review-list"></ul>
+        </section>
+        <section id="price-review-no-public-rate-group" aria-labelledby="price-review-no-public-rate-title" hidden>
+          <h3 id="price-review-no-public-rate-title" class="price-review-note"></h3>
+          <ul id="price-review-no-public-rate-list" class="price-review-list"></ul>
+        </section>
       </section>
       <section id="price-review-skip-section" aria-labelledby="price-review-skip-title" hidden>
         <h2 id="price-review-skip-title" data-i18n="priceReview.skips"></h2>
