@@ -46,9 +46,14 @@ func (c *PricingCounts) add(reason string, count int64) {
 func (e *Engine) TodayPricingCounts(now time.Time) PricingCounts {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.todayPricingCounts(e.days[e.dayOf(now.UnixMilli())])
+}
+
+// todayPricingCounts reads the model totals with e.mu held.
+func (e *Engine) todayPricingCounts(today *day) PricingCounts {
 	var counts PricingCounts
-	if day := e.days[e.dayOf(now.UnixMilli())]; day != nil {
-		for model, row := range day.byModel {
+	if today != nil {
+		for model, row := range today.byModel {
 			if row.Unpriced > 0 {
 				counts.add(e.pricingFallback(model.Model, "request_detail_unavailable").code, row.Unpriced)
 			}

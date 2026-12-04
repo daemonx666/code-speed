@@ -376,8 +376,9 @@ function renderOverview(s) {
   $("t-cost").textContent = usd(td.costMicro);
   $("t-req").textContent = String(td.requests);
   $("t-cache").textContent = td.input > 0 ? t("cacheHit.today", { p: hitRate(td.cachedInput, td.input) }) : "";
-  $("unpriced").hidden = !td.unpriced;
-  $("unpriced").textContent = t("priceReview.unpricedButton", { n: td.unpriced });
+  const missingPrices = td.pricing.missing;
+  $("unpriced").hidden = !missingPrices;
+  $("unpriced").textContent = t("priceReview.group.missing", { n: missingPrices });
   $("pending").hidden = !s.pending;
   $("pending").textContent = t("pending", { n: s.pending || 0 });
   renderTodayRows(td);
@@ -1016,6 +1017,7 @@ async function refreshPeriod(force) {
 
 function renderStatsPricing() {
   const counts = statsPricing?.counts;
+  $("stats-unpriced").hidden = !(counts?.missing || counts?.backfill);
   for (const [id, count] of [
     ["stats-pricing-missing", counts?.missing],
     ["stats-pricing-backfill", counts?.backfill],
@@ -1242,7 +1244,6 @@ function renderStats() {
   if (!v) return;
   $("s-tokens").textContent = tokens(v.input + v.output);
   $("s-cost").textContent = usd(v.costMicro);
-  $("stats-unpriced").hidden = !v.unpriced;
   renderStatsPricing();
   $("s-req").textContent = v.requests.toLocaleString();
   $("s-avg").textContent = speed(v.avgSpeed);

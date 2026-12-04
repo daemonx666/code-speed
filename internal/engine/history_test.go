@@ -150,6 +150,10 @@ func TestPricingReviewSeparatesUsageWithNoPublicRate(t *testing.T) {
 		r.Source, r.Model = usage.Codex, m.model
 		e.Response(r)
 	}
+	snapshot := e.Snapshot(now.UnixMilli())
+	if want := (PricingCounts{Missing: 1, NoPublicRate: 1}); snapshot.Today.Pricing != want || snapshot.Today.Unpriced != 2 {
+		t.Fatalf("today: pricing = %+v, total excluded = %d, want %+v and 2", snapshot.Today.Pricing, snapshot.Today.Unpriced, want)
+	}
 	if err := e.SaveHistory(filepath.Join(t.TempDir(), "history.json"), now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}

@@ -82,8 +82,9 @@ type Snapshot struct {
 		AvgSpeed float64 `json:"avgSpeed"`
 		Peak     float64 `json:"peak"`
 		Agg
-		BySource []Row `json:"bySource"`
-		ByModel  []Row `json:"byModel"`
+		BySource []Row         `json:"bySource"`
+		ByModel  []Row         `json:"byModel"`
+		Pricing  PricingCounts `json:"pricing"`
 	} `json:"today"`
 	Week   []DayTotal    `json:"week"` // oldest first, today last
 	Agents []Agent       `json:"agents"`
@@ -147,6 +148,7 @@ func (e *Engine) Snapshot(nowMs int64) Snapshot {
 	today.peak = max(today.peak, s.Live)
 	s.Today.Date = today.date
 	s.Today.Agg = today.total
+	s.Today.Pricing = e.todayPricingCounts(today)
 	s.Today.AvgSpeed = today.total.AvgSpeed()
 	s.Today.Peak = today.peak
 	s.Today.BySource = rows(today.bySource, func(k usage.Source) (string, string, usage.Source) { return string(k), k.Label(), k })
