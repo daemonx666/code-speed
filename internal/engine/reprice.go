@@ -149,6 +149,7 @@ type RepricePreview struct {
 	Through         string          `json:"through"`
 	BeforeCostMicro int64           `json:"beforeCostMicro"`
 	AfterCostMicro  int64           `json:"afterCostMicro"`
+	Diagnosis       DiagnosisRange  `json:"diagnosis"`
 	Unpriced        []UnpricedIssue `json:"unpriced"`
 	Skips           []RepriceSkip   `json:"skips"`
 }
@@ -169,7 +170,7 @@ type RepricePlan struct {
 
 // PreviewReprice compares a finished replay with archived usage and explains
 // any currently unpriced entries in the selected period.
-func (e *Engine) PreviewReprice(replay *Engine, since, now time.Time) *RepricePlan {
+func (e *Engine) PreviewReprice(replay *Engine, since, now time.Time, diagnosis ...DiagnosisRange) *RepricePlan {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -219,7 +220,11 @@ func (e *Engine) PreviewReprice(replay *Engine, since, now time.Time) *RepricePl
 	slices.SortFunc(review.Skips, func(a, b RepriceSkip) int {
 		return cmp.Or(cmp.Compare(b.Date, a.Date), cmp.Compare(a.Source, b.Source))
 	})
-	review.Unpriced = e.diagnoseUnpriced(replay, from, today, matched)
+	review.Diagnosis = DiagnosisRange{From: from, Through: today}
+	if len(diagnosis) != 0 && diagnosis[0].From != "" {
+		review.Diagnosis = diagnosis[0]
+	}
+	review.Unpriced = e.diagnoseUnpriced(replay, review.Diagnosis, from, today, matched)
 	return plan
 }
 

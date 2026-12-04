@@ -17,6 +17,7 @@ import (
 	"github.com/daemonx666/code-speed/internal/cli"
 	"github.com/daemonx666/code-speed/internal/engine"
 	"github.com/daemonx666/code-speed/internal/library"
+	"github.com/daemonx666/code-speed/internal/monitor"
 	"github.com/daemonx666/code-speed/internal/plugin"
 	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/service"
@@ -35,12 +36,13 @@ var assets embed.FS
 
 // view is what the panel polls every second.
 type view struct {
-	Ready      bool   `json:"ready"`
-	Version    string `json:"version"`
-	Files      int    `json:"files"`
-	SeedDone   int64  `json:"seedDone"`
-	SeedTotal  int64  `json:"seedTotal"`
-	HistoryEnd string `json:"historyEnd,omitempty"` // last day in the history file
+	Ready         bool                  `json:"ready"`
+	Version       string                `json:"version"`
+	Files         int                   `json:"files"`
+	SeedDone      int64                 `json:"seedDone"`
+	SeedTotal     int64                 `json:"seedTotal"`
+	HistoryEnd    string                `json:"historyEnd,omitempty"` // last day in the history file
+	ArchiveStatus monitor.ArchiveStatus `json:"archiveStatus"`
 	engine.Snapshot
 	Sources []engine.SourceInfo `json:"sources"` // labels and colours of every agent
 }
@@ -198,6 +200,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		v := view{Ready: s.Ready(), Version: s.Version, Files: m.Files(), Sources: allSources()}
 		v.SeedDone, v.SeedTotal = m.SeedProgress()
 		v.HistoryEnd = m.Engine.Closed()
+		v.ArchiveStatus = m.ArchiveStatus()
 		if v.Ready {
 			v.Snapshot = m.Engine.Snapshot(time.Now().UnixMilli())
 		}
@@ -376,14 +379,15 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 	})
 	mux.HandleFunc("/api/prices/reprice/preview", func(w http.ResponseWriter, r *http.Request) {
 		body := struct {
-			Months int `json:"months"`
+			Months    int                   `json:"months"`
+			Diagnosis engine.DiagnosisRange `json:"diagnosis"`
 		}{Months: 1}
 		if !post(w, r, &body) {
 			return
 		}
-		result, err := s.PreviewReprice(r.Context(), body.Months)
+		result, err := s.PreviewReprice(r.Context(), body.Months, body.Diagnosis)
 		switch {
-		case errors.Is(err, service.ErrRepriceMonths):
+		case errors.Is(err, service.ErrRepriceMonths), errors.Is(err, service.ErrDiagnosisDates):
 			http.Error(w, err.Error(), http.StatusBadRequest)
 		case errors.Is(err, engine.ErrStaleReprice):
 			http.Error(w, err.Error(), http.StatusConflict)

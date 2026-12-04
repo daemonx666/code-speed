@@ -120,6 +120,7 @@ func (s *Service) newMonitor() *monitor.Monitor {
 	source.SetExtra(extraOf(st))
 	m := monitor.New(engine.New(s.prices(), time.Local), func(src usage.Source) bool { return st.Enabled(src) })
 	m.LoadHistory(appdir.History())
+	m.SetArchiveSchedule(!st.Archive.Off, st.Archive.Time)
 	return m
 }
 
@@ -178,7 +179,10 @@ func (s *Service) Settings() settings.Settings {
 }
 
 // ErrRepriceMonths indicates a requested window outside one to twelve months.
-var ErrRepriceMonths = errors.New("history window must be between 1 and 12 months")
+var (
+	ErrRepriceMonths  = errors.New("history window must be between 1 and 12 months")
+	ErrDiagnosisDates = errors.New("invalid diagnosis date range")
+)
 
 // PriceReview is the preview shown before applying a history update.
 type PriceReview struct {
@@ -195,9 +199,17 @@ type pendingPriceReview struct {
 
 // PreviewReprice diagnoses unpriced usage and prepares an optional archive
 // update using the current price table.
-func (s *Service) PreviewReprice(ctx context.Context, months int) (PriceReview, error) {
+func (s *Service) PreviewReprice(ctx context.Context, months int, diagnosis engine.DiagnosisRange) (PriceReview, error) {
 	if months < 1 || months > 12 {
 		return PriceReview{}, ErrRepriceMonths
+	}
+	now := time.Now()
+	if diagnosis != (engine.DiagnosisRange{}) {
+		_, fromErr := time.Parse(time.DateOnly, diagnosis.From)
+		_, throughErr := time.Parse(time.DateOnly, diagnosis.Through)
+		if fromErr != nil || throughErr != nil || diagnosis.From > diagnosis.Through || diagnosis.Through > now.Format(time.DateOnly) {
+			return PriceReview{}, ErrDiagnosisDates
+		}
 	}
 	if !s.repriceMu.TryLock() {
 		return PriceReview{}, errors.New("history repricing is already running")
@@ -211,7 +223,6 @@ func (s *Service) PreviewReprice(ctx context.Context, months int) (PriceReview, 
 	if !ready {
 		return PriceReview{}, errors.New("history is still loading")
 	}
-	now := time.Now()
 	replay, since, sources := m.Engine.HistoryReplay(now, months)
 	if len(sources) != 0 {
 		if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
@@ -223,7 +234,7 @@ func (s *Service) PreviewReprice(ctx context.Context, months int) (PriceReview, 
 	if s.mon != m {
 		return PriceReview{}, engine.ErrStaleReprice
 	}
-	plan := m.Engine.PreviewReprice(replay, since, now)
+	plan := m.Engine.PreviewReprice(replay, since, now, diagnosis)
 	result := PriceReview{RepricePreview: plan.Preview}
 	if plan.Preview.Changed != 0 {
 		result.ID = rand.Text()
@@ -299,6 +310,7 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 		before = extraOf(s.settings)
 	}
 	restart := moved || !maps.Equal(n.Sources, s.settings.Sources)
+	archiveChanged := n.Archive != s.settings.Archive
 	s.settings = n
 	running := s.cancel != nil
 	if restart {
@@ -312,6 +324,8 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 				s.mon.Engine.Forget(src)
 			}
 		}
+	} else if archiveChanged {
+		s.mon.SetArchiveSchedule(!n.Archive.Off, n.Archive.Time)
 	}
 	cb := s.OnSettings
 	s.mu.Unlock()

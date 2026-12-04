@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/daemonx666/code-speed/internal/source"
 	"github.com/daemonx666/code-speed/internal/status"
@@ -92,10 +93,19 @@ type Settings struct {
 	StatusCustom    bool     `json:"statusCustom,omitempty"`
 
 	// Orb is the small always-on-top speed window.
-	Orb Orb `json:"orb"`
+	Orb     Orb             `json:"orb"`
+	Archive ArchiveSchedule `json:"archive"`
 	// AutoUpdate installs a newer release as soon as the update check
 	// finds one, and restarts.
 	AutoUpdate bool `json:"autoUpdate,omitempty"`
+}
+
+// DefaultArchiveTime is the local time for the daily usage checkpoint.
+const DefaultArchiveTime = "23:55"
+
+type ArchiveSchedule struct {
+	Off  bool   `json:"off,omitempty"`
+	Time string `json:"time"`
 }
 
 // Orb is the floating speed window: shown or not, and where the user left
@@ -180,6 +190,7 @@ func Default() Settings {
 	return Settings{Language: LangAuto, MenuBar: MenuSpeed, Theme: ThemeAuto, Numbers: NumbersMetric,
 		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true},
 		StatusCheck: true,
+		Archive:     ArchiveSchedule{Time: DefaultArchiveTime},
 		Currency:    Currency{Code: "USD", Rate: 1}}
 }
 
@@ -195,6 +206,11 @@ func oneOf(v, def string, allowed ...string) string {
 // Normalize replaces values this version doesn't know with the defaults.
 func (s Settings) Normalize() Settings {
 	d := Default()
+	if clock, err := time.Parse("15:04", s.Archive.Time); err == nil {
+		s.Archive.Time = clock.Format("15:04")
+	} else {
+		s.Archive.Time = d.Archive.Time
+	}
 	s.Language = oneOf(s.Language, d.Language, LangAuto, LangEN, LangZH)
 	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon)
 	s.Theme = oneOf(s.Theme, d.Theme, ThemeAuto, ThemeLight, ThemeDark)

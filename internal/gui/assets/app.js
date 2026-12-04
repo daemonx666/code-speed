@@ -614,16 +614,21 @@ function renderTodayRows(td) {
   shareRows($("today-sources"), rows);
 }
 
+function rowCost(row) {
+  if (row.unpriced > 0 && row.unpriced === row.requests) return "—";
+  return usd(row.costMicro) + (row.unpriced ? "*" : "");
+}
+
 function shareRows(box, rows) {
   box.replaceChildren();
   const total = rows.reduce((a, r) => a + r.costMicro, 0) || rows.reduce((a, r) => a + r.input + r.output, 0) || 1;
   const byCost = rows.some((r) => r.costMicro > 0);
   for (const r of rows) {
     const row = el("div", "share-row");
-    tipText(row, `${r.label}${r.label !== label(r.source) ? " · " + label(r.source) : ""}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${t("stats.avg")} ${speed(r.avgSpeed)} · ${usd(r.costMicro)}`);
+    tipText(row, `${r.label}${r.label !== label(r.source) ? " · " + label(r.source) : ""}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${t("stats.avg")} ${speed(r.avgSpeed)} · ${rowCost(r)}`);
     const name = el("div", "name");
     name.append(dot(r.source), el("span", "", r.label));
-    row.append(name, el("span", "muted", `${tokens(r.input + r.output)} · ${usd(r.costMicro)}`));
+    row.append(name, el("span", "muted", `${tokens(r.input + r.output)} · ${rowCost(r)}`));
     const bar = el("div", "bar");
     const fill = el("i");
     fill.style.width = (((byCost ? r.costMicro : r.input + r.output) / total) * 100).toFixed(1) + "%";
@@ -1275,7 +1280,7 @@ function renderStats() {
   for (const r of dimAll ? rows : rows.slice(0, 15)) {
     const tr = el("tr");
     const name = el("td");
-    tipText(tr, `${label(r.source)} · ${r.label}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${speed(r.avgSpeed)} · ${usd(r.costMicro)}${r.unpriced ? `\n${t("unpriced", { n: r.unpriced })}` : ""}`);
+    tipText(tr, `${label(r.source)} · ${r.label}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${speed(r.avgSpeed)} · ${rowCost(r)}${r.unpriced ? `\n${t("unpriced", { n: r.unpriced })}` : ""}`);
     name.append(dot(r.source), document.createTextNode(r.label));
     const pct = el("span", "pct");
     const fill = el("i");
@@ -1284,7 +1289,7 @@ function renderStats() {
     pct.append(fill);
     name.append(pct);
     tr.append(name, el("td", "", tokens(r.input + r.output)), el("td", "muted", hitRate(r.cachedInput, r.input)), el("td", "muted", speed(r.avgSpeed)),
-      el("td", "", usd(r.costMicro) + (r.unpriced ? "*" : "")));
+      el("td", "", rowCost(r)));
     table.append(tr);
   }
   const more = $("dim-more");
@@ -1643,6 +1648,12 @@ function renderSettingsExtras(sv) {
   const ust = sv.updateState || {};
   $("update-install").hidden = !(sv.latest && sv.latest.newer && ust.canInstall) || !!ust.step;
   $("set-price-sync").checked = !!st.priceSync;
+  const archive = st.archive || {};
+  const archiveTime = $("set-archive-time");
+  $("set-archive").checked = !archive.off;
+  archiveTime.disabled = !!archive.off;
+  if (document.activeElement !== archiveTime) archiveTime.value = archive.time || "";
+  renderArchiveStatus(snap?.archiveStatus);
   renderPriceSync(sv);
   const us = $("update-status");
   const get = $("update-get");
@@ -1653,6 +1664,17 @@ function renderSettingsExtras(sv) {
   if (ust.reason) tipText(us, ust.reason);
   else delete us.dataset.tip;
   renderStatusPick();
+}
+
+function renderArchiveStatus(archive = {}) {
+  const node = $("archive-status");
+  const parts = [];
+  if (archive.savedAtMs) parts.push(t("archive.lastSaved", { t: clock(archive.savedAtMs, true) }));
+  if (archive.error) parts.push(t("archive.failed"));
+  const text = parts.join(" · ");
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+  node.title = archive.error || "";
 }
 
 function renderPriceSync(sv, note) {
@@ -1840,6 +1862,7 @@ let priceSyncing = false;
 let historyRepricing = false;
 let pricePreviewController = null;
 let priceReview = null;
+let priceDiagnosis = null;
 function renderPriceActions() {
   const reviewing = pricePreviewController !== null;
   const unavailable = priceSyncing || historyRepricing || !snap?.ready;
@@ -1886,12 +1909,22 @@ function showPriceReview(review) {
   $("price-review-summary").textContent = t("priceReview.summary", review);
 
   const unpriced = review.unpriced || [];
-  $("price-review-unpriced-empty").hidden = unpriced.length > 0;
-  $("price-review-unpriced").replaceChildren(...unpriced.map((issue) => reviewItem(
-    `${issue.model} · ${label(issue.source)}`,
-    t("priceReview.issueMeta", issue),
-    issue.detail || t("priceReview.reason." + issue.reason),
-  )));
+  const span = review.diagnosis;
+  $("price-review-diagnosis-dates").textContent = span.from === span.through ? span.from : `${span.from} – ${span.through}`;
+  const total = unpriced.reduce((sum, issue) => sum + issue.count, 0);
+  const backfill = unpriced.reduce((sum, issue) => sum + (issue.reason === "priced_now" ? issue.count : 0), 0);
+  const summary = $("price-review-diagnosis-summary");
+  summary.hidden = total === 0;
+  summary.textContent = t("priceReview.diagnosisSummary", { n: total.toLocaleString(LANG), priced: backfill.toLocaleString(LANG) });
+  $("price-review-unpriced-empty").hidden = total > 0;
+  $("price-review-unpriced").replaceChildren(...unpriced.map((issue) => {
+    const autoReview = issue.reason === "catalog_rule" && issue.source === "codex" && issue.model === "codex-auto-review";
+    return reviewItem(
+      `${issue.model} · ${label(issue.source)}`,
+      t("priceReview.issueMeta", issue),
+      autoReview ? t("priceReview.codexAutoReview") : issue.detail || t("priceReview.reason." + issue.reason),
+    );
+  }));
   const skips = review.skips || [];
   $("price-review-skip-section").hidden = skips.length === 0;
   $("price-review-skips").replaceChildren(...skips.map((skip) => reviewItem(
@@ -1914,11 +1947,12 @@ async function loadPriceReview() {
   renderPriceActions();
   try {
     const months = Number($("price-reprice-months").value);
-    const review = await post("/api/prices/reprice/preview", { months }, controller.signal);
+    const review = await post("/api/prices/reprice/preview", { months, diagnosis: priceDiagnosis }, controller.signal);
     if (controller.signal.aborted) return;
     priceReview = review;
     showPriceReview(review);
-    priceStatus.textContent = t(review.id ? "priceReview.ready" : "priceReview.noChanges");
+    priceStatus.textContent = t(review.id ? "priceReview.ready" :
+      review.unpriced?.length ? "priceReview.noBackfill" : "priceReview.noChanges");
   } catch (err) {
     if (!controller.signal.aborted) {
       priceStatus.textContent = err.status === 409 ? t("priceReview.stale") : t("priceReview.failed", { error: err.message.trim() });
@@ -1932,6 +1966,9 @@ async function loadPriceReview() {
 for (const id of ["unpriced", "stats-unpriced", "price-reprice"]) {
   $(id).addEventListener("click", () => {
     if (priceDialog.open || priceSyncing || historyRepricing || !snap?.ready) return;
+    priceDiagnosis = id === "stats-unpriced" ? { from: periodView.from, through: periodView.to } :
+      id === "unpriced" ? { from: snap.today.date, through: snap.today.date } : null;
+    $("price-review-result").prepend($(priceDiagnosis ? "price-review-diagnosis" : "price-review-cost-section"));
     priceDialog.showModal();
     loadPriceReview();
   });
@@ -1952,6 +1989,7 @@ priceDialog.addEventListener("close", () => {
   pricePreviewController?.abort();
   pricePreviewController = null;
   priceReview = null;
+  priceDiagnosis = null;
   renderPriceActions();
 });
 $("price-review-confirm").addEventListener("click", async () => {
@@ -1963,6 +2001,7 @@ $("price-review-confirm").addEventListener("click", async () => {
   renderPriceActions();
   try {
     const result = await post("/api/prices/reprice", { id });
+    $("price-review-result").hidden = true;
     priceStatus.textContent = t("priceReview.saved", result);
     if (result.backup) {
       $("price-review-backup-path").textContent = result.backup;
@@ -1975,6 +2014,17 @@ $("price-review-confirm").addEventListener("click", async () => {
     historyRepricing = false;
     renderPriceActions();
   }
+});
+$("set-archive").addEventListener("change", (e) => {
+  $("set-archive-time").disabled = !e.target.checked;
+  patchNested("archive", { off: !e.target.checked });
+});
+$("set-archive-time").addEventListener("change", (e) => {
+  if (!e.target.validity.valid) {
+    e.target.value = curSettings().archive?.time || "";
+    return;
+  }
+  patchNested("archive", { time: e.target.value });
 });
 $("set-wsl").addEventListener("change", (e) => changeSetting({ wsl: e.target.checked }));
 $("set-homes").addEventListener("change", (e) => changeSetting({ homes: lines(e.target.value) }));
@@ -2037,6 +2087,7 @@ function render(s) {
   for (const src of s.sources || []) sourceInfo[src.id] = { label: src.label, color: src.color };
   $("loading").hidden = s.ready;
   renderPriceActions();
+  if (prefs.tab === "settings") renderArchiveStatus(s.archiveStatus);
   if (!s.ready) {
     $("loading-text").textContent = t("loading", { done: s.seedDone, total: s.seedTotal || "…" });
     return;

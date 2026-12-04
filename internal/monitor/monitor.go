@@ -43,8 +43,11 @@ type Monitor struct {
 	mu    sync.Mutex
 	tails map[string]*source.Tail
 
-	historyMu sync.Mutex
-	retired   bool
+	historyMu    sync.Mutex
+	retired      bool
+	archiveClock time.Time
+	archiveRetry time.Time
+	archiveError string
 
 	// HistoryPath is where finished days are kept; "" keeps none
 	HistoryPath string
@@ -91,9 +94,58 @@ func (m *Monitor) saveHistory(now time.Time) {
 	}
 }
 
+// ArchiveStatus shows when the latest scheduled write succeeded.
+type ArchiveStatus struct {
+	SavedAtMs int64  `json:"savedAtMs,omitzero"`
+	Error     string `json:"error,omitempty"`
+}
+
+func (m *Monitor) ArchiveStatus() ArchiveStatus {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	return ArchiveStatus{SavedAtMs: m.Engine.CheckpointTime(), Error: m.archiveError}
+}
+
+// SetArchiveSchedule replaces the daily local-time schedule without a restart.
+func (m *Monitor) SetArchiveSchedule(enabled bool, clock string) {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	m.archiveClock, m.archiveRetry, m.archiveError = time.Time{}, time.Time{}, ""
+	if enabled {
+		m.archiveClock, _ = time.Parse("15:04", clock)
+	}
+}
+
+func (m *Monitor) saveArchiveIfDue(now time.Time) {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	if m.retired || m.HistoryPath == "" || m.archiveClock.IsZero() || now.Before(m.archiveRetry) {
+		return
+	}
+	y, mo, d := now.Date()
+	// Compare wall-clock minutes. A skipped hour due to daylight saving
+	// still gets a write on the first tick after the requested time.
+	h, min, _ := now.Clock()
+	if 60*h+min < 60*m.archiveClock.Hour()+m.archiveClock.Minute() {
+		return
+	}
+	midnight := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
+	if m.Engine.CheckpointTime() >= midnight.UnixMilli() {
+		return
+	}
+	if err := m.Engine.SaveDailyArchive(m.HistoryPath, now.UnixMilli()); err != nil {
+		m.archiveError = err.Error()
+		m.archiveRetry = now.Add(time.Minute)
+		log.Printf("daily usage archive: %v", err)
+		return
+	}
+	m.archiveRetry, m.archiveError = time.Time{}, ""
+}
+
 // LoadHistory reads the history file, before Seed.
 func (m *Monitor) LoadHistory(path string) {
 	m.HistoryPath = path
+	m.Engine.TrackOpenUsage(time.Now())
 	if err := m.Engine.LoadHistory(path); err != nil {
 		log.Printf("history: %v", err)
 	}
@@ -116,7 +168,7 @@ func New(e *engine.Engine, enabled source.Enabled) *Monitor {
 	}
 	pollers := map[usage.Source]source.Poller{}
 	every := map[usage.Source]time.Duration{}
-	var active []usage.Source
+	active := []usage.Source{}
 	for _, s := range source.Specs() {
 		if enabled(s.Source) {
 			active = append(active, s.Source)
@@ -292,6 +344,9 @@ func (m *Monitor) Rediscover(now time.Time) {
 
 // Run follows the logs until ctx ends. Seed first.
 func (m *Monitor) Run(ctx context.Context) {
+	if ctx.Err() == nil {
+		m.saveArchiveIfDue(time.Now())
+	}
 	hot := time.NewTicker(hotPoll)
 	disc := time.NewTicker(discover)
 	save := time.NewTicker(saveEvery)
@@ -313,6 +368,7 @@ func (m *Monitor) Run(ctx context.Context) {
 			m.SaveHistory(now)
 		case now := <-disc.C:
 			m.Rediscover(now)
+			m.saveArchiveIfDue(time.Now())
 		}
 	}
 }

@@ -44,6 +44,10 @@ type Engine struct {
 	recent         map[string]*entry // ended within the retention window
 	days           map[string]*day
 	archiveVersion uint64 // changes when existing archive data or cutoffs change
+	openSince      int64
+	openUsage      map[string]*entry
+	checkpointTime int64
+	checkpoint     []checkpointEntry
 	// closed is, per agent, the last day kept in the history file:
 	// responses that end on or before it are already counted there
 	closed map[usage.Source]string
@@ -76,17 +80,14 @@ func (e *Engine) dayFor(date string) *day {
 func (e *Engine) Response(r usage.Response) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if c := e.closed[r.Source]; c != "" && e.dayOf(r.EndMs) <= c {
+	date := e.dayOf(r.EndMs)
+	if date <= e.closed[r.Source] {
 		return // counted in the history file already
 	}
-	if old, ok := e.known[r.Key]; ok {
-		if date := e.dayOf(old.r.EndMs); e.days[date] != nil {
-			if date <= e.closed[old.r.Source] {
-				e.archiveVersion++
-			}
-			e.days[date].apply(old, -1, e.loc)
-		}
-	} else {
+	old := e.known[r.Key]
+	pending := e.openUsage[r.Key]
+	if old == nil {
+		old = pending
 		if len(e.order) < knownMax {
 			e.order = append(e.order, r.Key)
 		} else {
@@ -95,9 +96,21 @@ func (e *Engine) Response(r usage.Response) {
 			e.next = (e.next + 1) % knownMax
 		}
 	}
+	if old != nil {
+		oldDate := e.dayOf(old.r.EndMs)
+		if d := e.days[oldDate]; d != nil {
+			if oldDate <= e.closed[old.r.Source] {
+				e.archiveVersion++
+			}
+			d.apply(old, -1, e.loc)
+		}
+	}
 	en := &entry{r: r, cost: e.prices.ResponseCost(r)}
 	e.known[r.Key] = en
-	e.dayFor(e.dayOf(r.EndMs)).apply(en, 1, e.loc)
+	if pending != nil || (e.openSince != 0 && r.EndMs >= e.openSince) {
+		e.openUsage[r.Key] = en
+	}
+	e.dayFor(date).apply(en, 1, e.loc)
 	e.recent[r.Key] = en
 	if r.Measured() && (e.last == nil || r.EndMs >= e.last.r.EndMs) {
 		e.last = en

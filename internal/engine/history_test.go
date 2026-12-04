@@ -133,6 +133,27 @@ func TestHistoryChangeInvalidatesPricingReview(t *testing.T) {
 	}
 }
 
+func TestPricingReviewExplainsCatalogRuleWithoutOriginalLogs(t *testing.T) {
+	e := New(pricing.Bundled, time.UTC)
+	day, now := time.UnixMilli(at(13, 12)), time.UnixMilli(at(14, 12))
+	for _, key := range []string{"review-one", "review-two"} {
+		r := resp(key, "/codex", day.UnixMilli()-2000, day.UnixMilli(), 100)
+		r.Source, r.Model = usage.Codex, "codex-auto-review"
+		e.Response(r)
+	}
+	if err := e.SaveHistory(filepath.Join(t.TempDir(), "history.json"), now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	replay, since, _ := e.HistoryReplay(now, 1)
+	review := e.PreviewReprice(replay, since, now, DiagnosisRange{
+		From: day.Format(time.DateOnly), Through: day.Format(time.DateOnly),
+	}).Preview
+	if review.Changed != 0 || len(review.Unpriced) != 1 || review.Unpriced[0].Count != 2 ||
+		review.Unpriced[0].Reason != "catalog_rule" || !strings.Contains(review.Unpriced[0].Detail, "no public price") {
+		t.Fatalf("unexpected diagnosis: %+v", review)
+	}
+}
+
 func TestPricingReviewExplainsActualUnpricedResponses(t *testing.T) {
 	table, err := pricing.Load([]byte(`{"schema":1,"version":1,"models":[{"id":"standard-only","prices":{"input":1,"output":2}}]}`))
 	if err != nil {

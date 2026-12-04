@@ -7,6 +7,12 @@ import (
 	"github.com/daemonx666/code-speed/internal/usage"
 )
 
+// DiagnosisRange is the inclusive calendar span of the visible usage totals.
+type DiagnosisRange struct {
+	From    string `json:"from"`
+	Through string `json:"through"`
+}
+
 // UnpricedIssue identifies a group of requests with the same pricing issue.
 type UnpricedIssue struct {
 	Date   string       `json:"date"`
@@ -66,14 +72,14 @@ func addUnpriced(issues []UnpricedIssue, key datedModel, reasons map[pricingReas
 	return issues
 }
 
-func (e *Engine) diagnoseUnpriced(replay *Engine, from, today string, matched map[daySource]bool) []UnpricedIssue {
+func (e *Engine) diagnoseUnpriced(replay *Engine, span DiagnosisRange, repriceFrom, today string, matched map[daySource]bool) []UnpricedIssue {
 	live := e.unpricedEvidence(e.known, today, today)
 	// A replay never takes a live snapshot, so its recent map still has
 	// the response details gathered during the scan.
-	historical := replay.unpricedEvidence(replay.recent, from, today)
+	historical := replay.unpricedEvidence(replay.recent, span.From, span.Through)
 	var issues []UnpricedIssue
 	for date, d := range e.days {
-		if date < from || date > today {
+		if date < span.From || date > span.Through {
 			continue
 		}
 		for model, row := range d.byModel {
@@ -91,7 +97,16 @@ func (e *Engine) diagnoseUnpriced(replay *Engine, from, today string, matched ma
 				continue
 			}
 			if date > e.closed[model.Source] || !matched[daySource{date, model.Source}] {
-				issues = addUnpriced(issues, key, nil, row.Unpriced, "log_evidence_unavailable")
+				code, detail := e.prices.ExplainUnpriced(usage.Response{Model: model.Model})
+				if code == "catalog_rule" {
+					issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, row.Unpriced, code, detail})
+				} else {
+					reason := "log_evidence_unavailable"
+					if date < repriceFrom {
+						reason = "outside_reprice_window"
+					}
+					issues = addUnpriced(issues, key, nil, row.Unpriced, reason)
+				}
 				continue
 			}
 			replayed := replay.days[date].byModel[model]

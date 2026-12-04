@@ -187,6 +187,24 @@ func TestRepriceHistory(t *testing.T) {
 
 	var original engine.PeriodView
 	get(t, h, "/api/period?p=all", &original)
+	day := yesterday.Format(time.DateOnly)
+	scoped := preview(fmt.Sprintf(`{"diagnosis":{"from":%q,"through":%q}}`, day, day))
+	if scoped.Diagnosis != (engine.DiagnosisRange{From: day, Through: day}) ||
+		len(scoped.Unpriced) != 1 || scoped.Unpriced[0].Count != 1 ||
+		scoped.Unpriced[0].Reason != "priced_now" || scoped.Checked != 1 || scoped.Skipped != 1 {
+		t.Fatalf("scoped diagnosis: %+v", scoped)
+	}
+	outside := preview(fmt.Sprintf(`{"diagnosis":{"from":%q,"through":%q}}`, original.From, original.To))
+	var count int64
+	for _, issue := range outside.Unpriced {
+		count += issue.Count
+	}
+	if count != original.Unpriced || outside.Unpriced[len(outside.Unpriced)-1].Reason != "outside_reprice_window" {
+		t.Fatalf("diagnosis must agree with the full-period badge (%d): %+v", original.Unpriced, outside.Unpriced)
+	}
+	if rec := post("/api/prices/reprice/preview", `{"diagnosis":{"from":"2026-99-01","through":"2026-12-01"}}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid diagnosis dates: %d", rec.Code)
+	}
 	stale := preview("{}")
 	review := preview("{}")
 	if review.ID == "" || review.Checked != 1 || review.Changed != 1 || review.Skipped != 1 || review.Backup != "" ||

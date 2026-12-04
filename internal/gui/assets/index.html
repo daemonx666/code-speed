@@ -374,8 +374,12 @@
       </details>
     </div>
 
-    <div class="card">
+    <div class="card form">
       <h2 data-i18n="settings.data"></h2>
+      <label class="field"><span data-i18n="archive.title"></span><input id="set-archive" type="checkbox" class="switch" role="switch" aria-describedby="archive-note"></label>
+      <label class="field"><span data-i18n="archive.time"></span><input id="set-archive-time" class="archive-time" type="time" required aria-describedby="archive-note"></label>
+      <p id="archive-note" class="muted small" data-i18n="archive.note"></p>
+      <p id="archive-status" class="muted small" role="status" hidden></p>
       <dl class="kv">
         <dt data-i18n="settings.dataDir"></dt><dd id="set-datadir" class="mono"></dd>
         <dt data-i18n="settings.prices"></dt><dd id="set-prices"></dd>
@@ -411,7 +415,7 @@
       <p id="price-review-backup-path" class="mono"></p>
     </details>
     <div id="price-review-result" hidden>
-      <section aria-labelledby="price-review-cost-title">
+      <section id="price-review-cost-section" aria-labelledby="price-review-cost-title">
         <div class="row between">
           <h2 id="price-review-cost-title" data-i18n="priceReview.cost"></h2>
           <span id="price-review-dates" class="price-review-note"></span>
@@ -423,8 +427,12 @@
         </dl>
         <p id="price-review-summary" class="price-review-note"></p>
       </section>
-      <section aria-labelledby="price-review-unpriced-title">
-        <h2 id="price-review-unpriced-title" data-i18n="priceReview.unpricedTitle"></h2>
+      <section id="price-review-diagnosis" aria-labelledby="price-review-unpriced-title">
+        <div class="row between">
+          <h2 id="price-review-unpriced-title" data-i18n="priceReview.unpricedTitle"></h2>
+          <span id="price-review-diagnosis-dates" class="price-review-note"></span>
+        </div>
+        <p id="price-review-diagnosis-summary" class="price-review-note"></p>
         <p id="price-review-unpriced-empty" class="price-review-note" data-i18n="priceReview.noUnpriced"></p>
         <ul id="price-review-unpriced" class="price-review-list"></ul>
       </section>

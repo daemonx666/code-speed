@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -23,8 +24,10 @@ const historyVersion = 4
 type historyFile struct {
 	Version int `json:"version"`
 	// Closed is, per agent, the last day counted here
-	Closed map[usage.Source]string `json:"closed"`
-	Days   []*day                  `json:"days"`
+	Closed         map[usage.Source]string `json:"closed"`
+	Days           []*day                  `json:"days"`
+	CheckpointTime int64                   `json:"checkpointMs,omitzero"`
+	Checkpoint     []checkpointEntry       `json:"checkpoint,omitempty"`
 }
 
 // SetSources tells the engine which agents are being read, so the history
@@ -89,6 +92,7 @@ func (e *Engine) LoadHistory(path string) error {
 	for src, c := range h.Closed {
 		e.closed[src] = c
 	}
+	e.restoreCheckpoint(h)
 	return nil
 }
 
@@ -96,15 +100,29 @@ func (e *Engine) LoadHistory(path string) error {
 // for the agents being read: a response of theirs that ends on one is not
 // counted again. Written to a temporary file and renamed over the old.
 func (e *Engine) SaveHistory(path string, nowMs int64) error {
+	return e.saveHistory(path, nowMs, false)
+}
+
+// SaveDailyArchive also saves usage already read for the unfinished day.
+func (e *Engine) SaveDailyArchive(path string, nowMs int64) error {
+	return e.saveHistory(path, nowMs, true)
+}
+
+func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	yesterday := time.UnixMilli(nowMs).In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
+	now := time.UnixMilli(nowMs)
+	yesterday := now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
 	h := e.history(yesterday)
 	for _, src := range e.activeSources() {
 		if h.Closed[src] < yesterday {
 			h.Closed[src] = yesterday
 		}
+	}
+	h.Checkpoint = e.usageCheckpoint(h.Closed, capture)
+	if capture {
+		h.CheckpointTime = nowMs
 	}
 	if err := writeHistory(path, h); err != nil {
 		return err
@@ -113,12 +131,14 @@ func (e *Engine) SaveHistory(path string, nowMs int64) error {
 		e.archiveVersion++
 		e.closed = h.Closed
 	}
+	e.finishCheckpoint(h, now)
 	return nil
 }
 
 // history builds a file snapshot through the given day with e.mu held.
 func (e *Engine) history(through string) historyFile {
-	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed)}
+	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed),
+		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint}
 	for date, d := range e.days {
 		if date <= through {
 			h.Days = append(h.Days, d)
@@ -196,6 +216,8 @@ func (e *Engine) Forget(src usage.Source) {
 	defer e.mu.Unlock()
 	e.archiveVersion++
 	delete(e.closed, src)
+	e.checkpoint = slices.DeleteFunc(e.checkpoint, func(saved checkpointEntry) bool { return saved.Response.Source == src })
+	maps.DeleteFunc(e.openUsage, func(_ string, en *entry) bool { return en.r.Source == src })
 	for _, d := range e.days {
 		if a := d.bySource[src]; a != nil {
 			d.total.sub(a)
