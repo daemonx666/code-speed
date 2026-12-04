@@ -126,13 +126,13 @@ func TestRepriceHistory(t *testing.T) {
 		}
 	}
 
-	const known, unknown = "gpt-6.2-astra", "private-reprice-model"
+	const known, unknown, reviewer = "gpt-6.2-astra", "private-reprice-model", "codex-auto-review"
 	yesterday, older := today.AddDate(0, 0, -1), today.AddDate(0, 0, -2)
 	writeLog("known", yesterday, known)
 	writeLog("new", yesterday, unknown)
 	writeLog("older", older, unknown)
 	writeLog("two-months-old", today.AddDate(0, -2, 0), unknown)
-	writeLog("over-a-year-old", today.AddDate(0, -13, 0), unknown)
+	writeLog("over-a-year-old", today.AddDate(0, -13, 0), reviewer)
 	svc := service.New("reprice-test")
 	svc.SeedNow()
 
@@ -199,8 +199,28 @@ func TestRepriceHistory(t *testing.T) {
 	for _, issue := range outside.Unpriced {
 		count += issue.Count
 	}
-	if count != original.Unpriced || outside.Unpriced[len(outside.Unpriced)-1].Reason != "outside_reprice_window" {
+	if count != original.Unpriced || len(outside.Unpriced) != 4 ||
+		outside.Unpriced[2].Reason != "outside_reprice_window" ||
+		outside.Unpriced[3].Reason != pricing.ReasonNoPublicRate {
 		t.Fatalf("diagnosis must agree with the full-period badge (%d): %+v", original.Unpriced, outside.Unpriced)
+	}
+	checkCounts := func(from, through, months string, want engine.PricingCounts) {
+		t.Helper()
+		var got engine.PricingCounts
+		path := fmt.Sprintf("/api/prices/diagnosis?from=%s&through=%s&months=%s", from, through, months)
+		get(t, h, path, &got)
+		if got != want {
+			t.Fatalf("%s: counts %+v, want %+v", path, got, want)
+		}
+	}
+	checkCounts(day, day, "", engine.PricingCounts{Backfill: 1})
+	checkCounts(original.From, original.To, "12", engine.PricingCounts{Missing: 1, Backfill: 2, NoPublicRate: 1})
+	for _, query := range []string{"from=invalid&through=" + day, "from=" + day + "&through=" + day + "&months=13"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/prices/diagnosis?"+query, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid pricing count query %q: %d", query, rec.Code)
+		}
 	}
 	if rec := post("/api/prices/reprice/preview", `{"diagnosis":{"from":"2026-99-01","through":"2026-12-01"}}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid diagnosis dates: %d", rec.Code)
@@ -220,6 +240,7 @@ func TestRepriceHistory(t *testing.T) {
 		review.Skips[0].ArchivedRequests != 1 || review.Skips[0].ReplayedRequests != 2 {
 		t.Fatalf("skips: %+v", review.Skips)
 	}
+	checkCounts(original.From, original.To, "1", engine.PricingCounts{Missing: 2, Backfill: 1, NoPublicRate: 1})
 	confirm("", http.StatusConflict)
 	confirm(stale.ID, http.StatusConflict)
 	unchanged, err := os.ReadFile(history)
@@ -234,6 +255,7 @@ func TestRepriceHistory(t *testing.T) {
 		t.Fatalf("result differs from reviewed changes: %+v", result)
 	}
 	confirm(review.ID, http.StatusConflict)
+	checkCounts(original.From, original.To, "1", engine.PricingCounts{Missing: 2, NoPublicRate: 1})
 	backup, err := os.ReadFile(result.Backup)
 	if err != nil || !bytes.Equal(before, backup) {
 		t.Fatalf("backup differs from the initial archive: %v", err)
@@ -245,6 +267,9 @@ func TestRepriceHistory(t *testing.T) {
 			t.Fatalf("recalculated history: %+v", view.Agg)
 		}
 		for _, row := range view.ByModel {
+			if row.Name == reviewer && row.CostMicro == 0 {
+				continue
+			}
 			if (row.Name != known && row.Name != unknown) || row.CostMicro != 4_000 {
 				t.Fatalf("recalculated model: %+v", row)
 			}

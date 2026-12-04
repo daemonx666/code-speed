@@ -32,6 +32,8 @@ type Service struct {
 	mu          sync.Mutex
 	repriceMu   sync.Mutex
 	priceReview *pendingPriceReview
+	diagnosisMu sync.Mutex
+	diagnosis   pricingDiagnosisCache
 	settings    settings.Settings
 	mon         *monitor.Monitor
 	cancel      context.CancelFunc
@@ -204,12 +206,8 @@ func (s *Service) PreviewReprice(ctx context.Context, months int, diagnosis engi
 		return PriceReview{}, ErrRepriceMonths
 	}
 	now := time.Now()
-	if diagnosis != (engine.DiagnosisRange{}) {
-		_, fromErr := time.Parse(time.DateOnly, diagnosis.From)
-		_, throughErr := time.Parse(time.DateOnly, diagnosis.Through)
-		if fromErr != nil || throughErr != nil || diagnosis.From > diagnosis.Through || diagnosis.Through > now.Format(time.DateOnly) {
-			return PriceReview{}, ErrDiagnosisDates
-		}
+	if diagnosis != (engine.DiagnosisRange{}) && !validDiagnosisDates(diagnosis, now) {
+		return PriceReview{}, ErrDiagnosisDates
 	}
 	if !s.repriceMu.TryLock() {
 		return PriceReview{}, errors.New("history repricing is already running")

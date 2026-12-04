@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/usage"
@@ -12,6 +13,79 @@ import (
 type DiagnosisRange struct {
 	From    string `json:"from"`
 	Through string `json:"through"`
+}
+
+// PricingCounts summarises the three groups shown in the pricing diagnosis.
+type PricingCounts struct {
+	Missing      int64 `json:"missing"`
+	Backfill     int64 `json:"backfill"`
+	NoPublicRate int64 `json:"noPublicRate"`
+}
+
+func CountPricingIssues(issues []UnpricedIssue) PricingCounts {
+	var counts PricingCounts
+	for _, issue := range issues {
+		counts.add(issue.Reason, issue.Count)
+	}
+	return counts
+}
+
+func (c *PricingCounts) add(reason string, count int64) {
+	switch reason {
+	case pricing.ReasonNoPublicRate:
+		c.NoPublicRate += count
+	case "priced_now":
+		c.Backfill += count
+	default:
+		c.Missing += count
+	}
+}
+
+// TodayPricingCounts counts live usage without replaying logs. Today's
+// charges already use the active price table and are outside repricing.
+func (e *Engine) TodayPricingCounts(now time.Time) PricingCounts {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var counts PricingCounts
+	if day := e.days[e.dayOf(now.UnixMilli())]; day != nil {
+		for model, row := range day.byModel {
+			if row.Unpriced > 0 {
+				counts.add(e.pricingFallback(model.Model, "request_detail_unavailable").code, row.Unpriced)
+			}
+		}
+	}
+	return counts
+}
+
+// PricingArchiveRevision changes when archived usage or its prices change.
+func (e *Engine) PricingArchiveRevision() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.archiveVersion
+}
+
+// DiagnosisReplay limits a count-only replay to sources with unpriced
+// archived usage in the intersection of the two date windows.
+func (e *Engine) DiagnosisReplay(now time.Time, months int, span DiagnosisRange) (*Engine, time.Time, map[usage.Source]bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	since := e.repriceStart(now, months)
+	if date, err := time.ParseInLocation(time.DateOnly, span.From, e.loc); err == nil && date.After(since) {
+		since = date
+	}
+	from := since.Format(time.DateOnly)
+	sources := map[usage.Source]bool{}
+	for date, day := range e.days {
+		if date < from || date > span.Through {
+			continue
+		}
+		for src, row := range day.bySource {
+			if row.Unpriced > 0 && date <= e.closed[src] {
+				sources[src] = true
+			}
+		}
+	}
+	return e.newReplay(since, sources), since, sources
 }
 
 // UnpricedIssue identifies a group of requests with the same pricing issue.
@@ -83,7 +157,10 @@ func (e *Engine) pricingFallback(model, otherwise string) pricingReason {
 }
 
 func (e *Engine) diagnoseUnpriced(replay *Engine, span DiagnosisRange, repriceFrom, today string, matched map[daySource]bool) []UnpricedIssue {
-	live := e.unpricedEvidence(e.known, today, today)
+	var live map[datedModel]map[pricingReason]int64
+	if today >= span.From && today <= span.Through {
+		live = e.unpricedEvidence(e.known, today, today)
+	}
 	// A replay never takes a live snapshot, so its recent map still has
 	// the response details gathered during the scan.
 	historical := replay.unpricedEvidence(replay.recent, span.From, span.Through)

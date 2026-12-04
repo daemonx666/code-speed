@@ -27,10 +27,8 @@ func (e *Engine) HistoryReplay(now time.Time, months int) (*Engine, time.Time, m
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
-	local := now.In(e.loc)
-	month := time.Date(local.Year(), local.Month()-time.Month(months), 1, 0, 0, 0, 0, e.loc)
-	since := month.AddDate(0, 0, min(local.Day(), month.AddDate(0, 1, -1).Day())-1)
-	from, today := since.Format(time.DateOnly), local.Format(time.DateOnly)
+	since := e.repriceStart(now, months)
+	from, today := since.Format(time.DateOnly), e.dayOf(now.UnixMilli())
 	sources := map[usage.Source]bool{}
 	for date, d := range e.days {
 		if date < from || date >= today {
@@ -42,12 +40,22 @@ func (e *Engine) HistoryReplay(now time.Time, months int) (*Engine, time.Time, m
 			}
 		}
 	}
+	return e.newReplay(since, sources), since, sources
+}
+
+func (e *Engine) repriceStart(now time.Time, months int) time.Time {
+	local := now.In(e.loc)
+	month := time.Date(local.Year(), local.Month()-time.Month(months), 1, 0, 0, 0, 0, e.loc)
+	return month.AddDate(0, 0, min(local.Day(), month.AddDate(0, 1, -1).Day())-1)
+}
+
+func (e *Engine) newReplay(since time.Time, sources map[usage.Source]bool) *Engine {
 	replay := New(e.prices, e.loc)
 	before := since.AddDate(0, 0, -1).Format(time.DateOnly)
 	for src := range sources {
 		replay.closed[src] = before
 	}
-	return replay, since, sources
+	return replay
 }
 
 type priceUpdate struct {

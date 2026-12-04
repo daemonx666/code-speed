@@ -102,7 +102,13 @@
       <div class="tile" id="tile-req"><span data-i18n="stats.requests"></span><b id="s-req">—</b><small class="delta" id="d-req"></small></div>
       <div class="tile" id="tile-avg"><span data-i18n="stats.avg"></span><b id="s-avg">—</b><small class="delta" id="d-avg"></small></div>
     </div>
-    <div class="row between"><p id="s-sub" class="muted small"></p><button id="stats-unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" hidden></button></div>
+    <div class="row between"><p id="s-sub" class="muted small"></p><button id="stats-unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" data-i18n="priceReview.title" hidden></button></div>
+    <div id="stats-pricing" class="tiles" aria-live="polite" aria-atomic="true">
+      <div class="tile"><span data-i18n="stats.pricingMissing"></span><b id="stats-pricing-missing">—</b></div>
+      <div class="tile"><span data-i18n="stats.pricingBackfill"></span><b id="stats-pricing-backfill">—</b></div>
+      <div class="tile"><span data-i18n="stats.pricingNoPublicRate"></span><b id="stats-pricing-no-public-rate">—</b></div>
+    </div>
+    <p id="stats-pricing-status" class="muted small" role="status" hidden></p>
 
     <div class="card">
       <div class="row between">

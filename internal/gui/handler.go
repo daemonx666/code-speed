@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -184,6 +185,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	GET  /api/session?id=…       one session, request by request
 //	GET  /api/activity           the last 53 weeks, day by day, with streaks
 //	GET  /api/settings           settings and the agents that can be read
+//	GET  /api/prices/diagnosis    pricing group counts for an inclusive date range
 //	POST /api/prices/sync        fetch a newer price table now
 //	POST /api/prices/reprice/preview  diagnose unpriced requests and review cost changes
 //	POST /api/prices/reprice          apply the confirmed review
@@ -376,6 +378,29 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			v.SyncErr = err.Error()
 		}
 		writeJSON(w, v)
+	})
+	mux.HandleFunc("GET /api/prices/diagnosis", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		months := 1
+		if raw := q.Get("months"); raw != "" {
+			var err error
+			months, err = strconv.Atoi(raw)
+			if err != nil {
+				http.Error(w, service.ErrRepriceMonths.Error(), http.StatusBadRequest)
+				return
+			}
+		}
+		result, err := s.PricingDiagnosis(r.Context(), months, engine.DiagnosisRange{From: q.Get("from"), Through: q.Get("through")})
+		switch {
+		case errors.Is(err, service.ErrRepriceMonths), errors.Is(err, service.ErrDiagnosisDates):
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		case errors.Is(err, engine.ErrStaleReprice):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		default:
+			writeJSON(w, result)
+		}
 	})
 	mux.HandleFunc("/api/prices/reprice/preview", func(w http.ResponseWriter, r *http.Request) {
 		body := struct {

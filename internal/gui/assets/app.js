@@ -993,17 +993,70 @@ function renderRequestRows() {
 
 let focus = "";
 let lastPeriodText = "";
+let periodRequest = 0;
+let statsPricing = null;
+const emptyPricingCounts = { missing: 0, backfill: 0, noPublicRate: 0 };
+
 async function refreshPeriod(force) {
+  const request = ++periodRequest;
   try {
     const q = "/api/period?p=" + encodeURIComponent(prefs.period) + (focus ? "&focus=" + encodeURIComponent(focus) : "");
     const r = await fetch(q, { cache: "no-store" });
     const text = await r.text();
-    if (!force && text === lastPeriodText) return; // unchanged: no redraw under the mouse
-    lastPeriodText = text;
-    periodView = JSON.parse(text);
-    renderStats();
-    retip();
+    if (request !== periodRequest) return;
+    if (force || text !== lastPeriodText) {
+      periodView = JSON.parse(text);
+      lastPeriodText = text;
+      renderStats();
+      retip();
+    }
+    refreshStatsPricing();
   } catch { /* the next tick tries again */ }
+}
+
+function renderStatsPricing() {
+  const counts = statsPricing?.counts;
+  for (const [id, count] of [
+    ["stats-pricing-missing", counts?.missing],
+    ["stats-pricing-backfill", counts?.backfill],
+    ["stats-pricing-no-public-rate", counts?.noPublicRate],
+  ]) {
+    const value = count == null ? "—" : count.toLocaleString();
+    if ($(id).textContent !== value) $(id).textContent = value;
+  }
+  const summary = $("stats-pricing");
+  summary.setAttribute("role", "group");
+  summary.setAttribute("aria-label", t("stats.pricingTitle"));
+  const status = $("stats-pricing-status");
+  const message = statsPricing?.error ? t("stats.pricingError") :
+    statsPricing && !counts ? t("priceReview.reading") : "";
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+}
+
+async function refreshStatsPricing() {
+  if (prefs.tab !== "stats" || !periodView?.from || !periodView?.to) return;
+  const { from, to: through, unpriced } = periodView;
+  const months = $("price-reprice-months").value;
+  const key = new URLSearchParams({ from, through, months }).toString();
+  if (statsPricing?.key !== key || statsPricing.total !== (unpriced || 0)) {
+    statsPricing = { key, total: unpriced || 0, counts: unpriced ? null : emptyPricingCounts };
+  }
+  const review = statsPricing;
+  renderStatsPricing();
+  if (!unpriced || review.pending) return;
+  review.pending = true;
+  try {
+    const r = await fetch("/api/prices/diagnosis?" + key, { cache: "no-store" });
+    if (!r.ok) throw new Error("pricing diagnosis unavailable");
+    review.counts = await r.json();
+    review.error = false;
+  } catch {
+    review.error = true;
+  } finally {
+    review.pending = false;
+    if (review === statsPricing) renderStatsPricing();
+  }
 }
 
 function pointLabel(p, period) {
@@ -1190,7 +1243,7 @@ function renderStats() {
   $("s-tokens").textContent = tokens(v.input + v.output);
   $("s-cost").textContent = usd(v.costMicro);
   $("stats-unpriced").hidden = !v.unpriced;
-  $("stats-unpriced").textContent = t("priceReview.unpricedButton", { n: v.unpriced });
+  renderStatsPricing();
   $("s-req").textContent = v.requests.toLocaleString();
   $("s-avg").textContent = speed(v.avgSpeed);
   const pv = v.prev;
@@ -1991,6 +2044,7 @@ $("price-reprice-months").addEventListener("change", () => {
   $("price-review-backup").open = false;
   priceStatus.textContent = t("priceReview.rangeChanged");
   renderPriceActions();
+  refreshStatsPricing();
 });
 priceDialog.addEventListener("cancel", (event) => {
   if (historyRepricing) event.preventDefault();
@@ -2017,6 +2071,7 @@ $("price-review-confirm").addEventListener("click", async () => {
       $("price-review-backup-path").textContent = result.backup;
       $("price-review-backup").hidden = false;
     }
+    statsPricing = null;
     if (prefs.tab === "stats") await refreshPeriod(true);
   } catch (err) {
     priceStatus.textContent = err.status === 409 ? t("priceReview.stale") : t("priceReview.failed", { error: err.message.trim() });
