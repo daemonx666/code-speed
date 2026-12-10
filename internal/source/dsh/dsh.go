@@ -50,8 +50,9 @@ func init() {
 			}
 			return false
 		},
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		CollectionPaths: roots,
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 

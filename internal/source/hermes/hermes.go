@@ -33,12 +33,13 @@ const Hermes usage.Source = "hermes"
 
 func init() {
 	source.Register(source.Spec{
-		Source: Hermes,
-		Label:  "Hermes Agent",
-		Color:  "#a3a3a3",
-		Detect: func(home string) bool { return len(logFolders(homeDir(home))) > 0 },
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		Source:          Hermes,
+		Label:           "Hermes Agent",
+		Color:           "#a3a3a3",
+		Detect:          func(home string) bool { return len(logFolders(homeDir(home))) > 0 },
+		CollectionPaths: func(home string) []string { return logFolders(homeDir(home)) },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 

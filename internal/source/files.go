@@ -34,24 +34,33 @@ var dayDir = regexp.MustCompile(`(?:^|/)(\d{4})/(\d{2})/(\d{2})$`)
 // Codex's year/month/day folders older than since are skipped whole, so a
 // long history costs nothing to walk.
 func Discover(roots []Root, since time.Time) []Found {
-	return discover(context.Background(), roots, since, true)
+	return DiscoverForCollection(context.Background(), roots, since, nil)
+}
+
+// DiscoverForCollection reports each root's walk result to the monitor.
+func DiscoverForCollection(ctx context.Context, roots []Root, since time.Time, report func(Root, error)) []Found {
+	return discover(ctx, roots, since, true, report)
 }
 
 // DiscoverSessionLogs finds changed logs even when an older session was resumed.
 func DiscoverSessionLogs(ctx context.Context, roots []Root, since time.Time) []Found {
-	return discover(ctx, roots, since, false)
+	return discover(ctx, roots, since, false, nil)
 }
 
-func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool) []Found {
+func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool, report func(Root, error)) []Found {
 	var out []Found
 	cutoff := since.AddDate(0, 0, -1).Format("2006/01/02")
 	for _, r := range roots {
-		_ = filepath.WalkDir(r.Dir, func(path string, d fs.DirEntry, err error) error {
+		var failure error
+		err := filepath.WalkDir(r.Dir, func(path string, d fs.DirEntry, err error) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			if err != nil {
-				return nil // a folder that can't be read is skipped, not fatal
+				if !os.IsNotExist(err) {
+					failure = err
+				}
+				return nil // keep scanning the other files
 			}
 			if d.IsDir() {
 				if pruneDays {
@@ -69,12 +78,18 @@ func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool
 				return nil
 			}
 			info, err := d.Info()
+			if err != nil && !os.IsNotExist(err) {
+				failure = err
+			}
 			if err != nil || info.ModTime().Before(since) {
 				return nil
 			}
 			out = append(out, Found{Source: r.Source, Path: path, ModTime: info.ModTime(), Size: info.Size()})
 			return nil
 		})
+		if report != nil && err == nil {
+			report(r, failure)
+		}
 	}
 	return out
 }

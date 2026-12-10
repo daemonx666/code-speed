@@ -20,6 +20,22 @@
 <main>
   <!-- Overview -->
   <section id="view-overview" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="overview-glance">
+      <button id="overview-cost-link" class="glance-item" type="button" aria-controls="cost-attribution" disabled>
+        <span class="glance-label" data-i18n="overview.todayCost"></span>
+        <strong id="overview-cost">—</strong>
+        <small data-i18n="attribution.title"></small>
+      </button>
+      <div class="glance-item">
+        <span class="glance-label" data-i18n="overview.tightestQuota"></span>
+        <strong id="overview-quota">—</strong>
+        <small id="overview-quota-meta"></small>
+      </div>
+    </div>
+    <div class="card">
+      <div class="row between"><h2 data-i18n="sessions.active"></h2><button class="link" id="to-sessions" type="button" data-i18n="sessions.all"></button></div>
+      <ul id="overview-sessions" class="sessions"></ul>
+    </div>
     <div class="card hero">
       <div class="row between">
         <span class="eyebrow" data-i18n="live"></span>
@@ -81,10 +97,6 @@
       <ul id="alert-list" class="alert-list"></ul>
     </div>
 
-    <div class="card">
-      <div class="row between"><h2 data-i18n="sessions.active"></h2><button class="link" id="to-sessions" type="button" data-i18n="sessions.all"></button></div>
-      <ul id="overview-sessions" class="sessions"></ul>
-    </div>
   </section>
 
   <!-- Stats -->
@@ -98,17 +110,46 @@
     </div>
     <div class="tiles four">
       <div class="tile" id="tile-tokens"><span data-i18n="stats.tokens"></span><b id="s-tokens">—</b><small class="delta" id="d-tokens"></small></div>
-      <div class="tile" id="tile-cost"><span data-i18n="stats.cost"></span><b id="s-cost">—</b><small class="delta" id="d-cost"></small></div>
+      <div class="tile" id="tile-cost"><span data-i18n="stats.cost"></span><b id="s-cost">—</b><button class="delta" id="d-cost" type="button" aria-controls="cost-attribution" aria-expanded="false" disabled></button></div>
       <div class="tile" id="tile-req"><span data-i18n="stats.requests"></span><b id="s-req">—</b><small class="delta" id="d-req"></small></div>
       <div class="tile" id="tile-avg"><span data-i18n="stats.avg"></span><b id="s-avg">—</b><small class="delta" id="d-avg"></small></div>
     </div>
     <div class="row between"><p id="s-sub" class="muted small"></p><button id="stats-unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" data-i18n="priceReview.title" hidden></button></div>
+    <section id="cost-attribution" class="card" aria-labelledby="cost-attribution-title" hidden>
+      <div class="row between">
+        <h2 id="cost-attribution-title" tabindex="-1" data-i18n="attribution.title"></h2>
+        <strong id="cost-attribution-delta"></strong>
+      </div>
+      <p id="cost-attribution-range" class="muted small"></p>
+      <div class="seg wide" id="cost-attribution-dim" role="radiogroup" data-i18n-label="attribution.dimension">
+        <button role="radio" data-v="project" data-i18n="dim.project"></button>
+        <button role="radio" data-v="model" data-i18n="dim.model"></button>
+        <button role="radio" data-v="source" data-i18n="attribution.tool"></button>
+      </div>
+      <p id="cost-attribution-status" class="muted small" role="status" hidden></p>
+      <div id="cost-attribution-rows"></div>
+      <button id="cost-attribution-more" class="link small-link" type="button" hidden></button>
+    </section>
     <div id="stats-pricing" class="tiles" aria-live="polite" aria-atomic="true">
       <div class="tile"><span data-i18n="stats.pricingMissing"></span><b id="stats-pricing-missing">—</b></div>
       <div class="tile"><span data-i18n="stats.pricingBackfill"></span><b id="stats-pricing-backfill">—</b></div>
       <div class="tile"><span data-i18n="stats.pricingNoPublicRate"></span><b id="stats-pricing-no-public-rate">—</b></div>
     </div>
     <p id="stats-pricing-status" class="muted small" role="status" hidden></p>
+    <div id="icloud-stats" class="card" hidden>
+      <h2 id="icloud-stats-title" data-i18n="icloud.devices"></h2>
+      <p id="icloud-stats-status" class="muted small"></p>
+      <table class="rows" aria-labelledby="icloud-stats-title">
+        <thead><tr>
+          <th scope="col" data-i18n="icloud.device"></th>
+          <th scope="col" data-i18n="stats.requests"></th>
+          <th scope="col" data-i18n="stats.tokens"></th>
+          <th scope="col" data-i18n="stats.cost"></th>
+        </tr></thead>
+        <tbody id="icloud-device-rows"></tbody>
+        <tfoot id="icloud-device-total"></tfoot>
+      </table>
+    </div>
 
     <div class="card">
       <div class="row between">
@@ -253,12 +294,26 @@
       </label>
       <label class="field"><span data-i18n="settings.menubar"></span>
         <select id="set-menubar">
+          <option value="smart" data-i18n="menubar.smart"></option>
+          <option value="quota" data-i18n="menubar.quota"></option>
+          <option value="compact" data-i18n="menubar.compact"></option>
           <option value="speed" data-i18n="menubar.speed"></option>
           <option value="speed-cost" data-i18n="menubar.speed-cost"></option>
           <option value="cost" data-i18n="menubar.cost"></option>
           <option value="icon" data-i18n="menubar.icon"></option>
         </select>
       </label>
+      <label id="menubar-source-field" class="field" hidden>
+        <span data-i18n="menubar.quotaSource"></span>
+        <select id="set-menubar-source"></select>
+      </label>
+      <div class="row between menubar-preview">
+        <span id="menubar-preview-label" class="muted" data-i18n="menubar.preview"></span>
+        <div class="menubar-preview-item">
+          <span class="logo" aria-hidden="true"></span>
+          <output id="menubar-preview" for="set-menubar set-menubar-source" aria-labelledby="menubar-preview-label" aria-live="off"></output>
+        </div>
+      </div>
       <p class="muted small" data-i18n="menubar.note"></p>
       <label class="field"><span data-i18n="settings.numbers"></span>
         <select id="set-numbers">
@@ -281,6 +336,12 @@
       <label class="field"><span data-i18n="alerts.pace"></span><input id="set-alert-pace" type="checkbox" class="switch" role="switch"></label>
       <label class="field"><span data-i18n="alerts.budget"></span><input id="set-alert-budget" type="checkbox" class="switch" role="switch"></label>
       <label class="field"><span data-i18n="alerts.peak"></span><input id="set-alert-peak" type="checkbox" class="switch" role="switch"></label>
+      <label class="field"><span data-i18n="alerts.costJump"></span><input id="set-alert-cost-jump" type="checkbox" class="switch" role="switch" aria-describedby="cost-jump-note"></label>
+      <div id="cost-jump-thresholds" class="form" hidden>
+        <label class="field"><span data-i18n="alerts.costJumpPercent"></span><input id="set-alert-cost-percent" type="number" min="1" max="10000" step="any"></label>
+        <label class="field"><span data-i18n="alerts.costJumpUSD"></span><input id="set-alert-cost-usd" type="number" min="0.01" max="9999999" step="any"></label>
+        <p id="cost-jump-note" class="muted small" data-i18n="alerts.costJumpNote"></p>
+      </div>
       <p class="muted small" data-i18n="alerts.note"></p>
     </div>
 
@@ -386,6 +447,21 @@
       <label class="field"><span data-i18n="archive.time"></span><input id="set-archive-time" class="archive-time" type="time" required aria-describedby="archive-note"></label>
       <p id="archive-note" class="muted small" data-i18n="archive.note"></p>
       <p id="archive-status" class="muted small" role="status" hidden></p>
+      <div class="row">
+        <button id="archive-export" type="button" class="btn" data-i18n="backup.export"></button>
+        <button id="archive-import" type="button" class="btn" aria-haspopup="dialog" data-i18n="backup.import"></button>
+        <input id="archive-file" type="file" accept=".json,application/json" hidden>
+      </div>
+      <p id="archive-transfer-status" class="mono muted" role="status"></p>
+      <label class="field" for="set-icloud">
+        <span data-i18n="icloud.title"></span>
+        <input id="set-icloud" type="checkbox" class="switch" role="switch" aria-describedby="icloud-note" disabled>
+      </label>
+      <p id="icloud-note" class="muted small"></p>
+      <div id="icloud-controls" class="row between" hidden>
+        <span id="icloud-status" class="muted small" role="status"></span>
+        <button id="icloud-sync-now" class="btn" type="button" data-i18n="icloud.now"></button>
+      </div>
       <dl class="kv">
         <dt data-i18n="settings.dataDir"></dt><dd id="set-datadir" class="mono"></dd>
         <dt data-i18n="settings.prices"></dt><dd id="set-prices"></dd>
@@ -399,6 +475,42 @@
     </div>
   </section>
 </main>
+
+<dialog id="cost-sessions" class="price-review" aria-labelledby="cost-sessions-title">
+  <header class="row between price-review-head">
+    <h1 id="cost-sessions-title" data-i18n="costSessions.title"></h1>
+    <form method="dialog"><button class="btn" autofocus data-i18n="priceReview.close"></button></form>
+  </header>
+  <div class="price-review-body">
+    <p id="cost-sessions-context" class="price-review-note"></p>
+    <p id="cost-sessions-status" class="price-review-note" role="status"></p>
+    <ul id="cost-sessions-list" class="price-review-list"></ul>
+  </div>
+</dialog>
+
+<dialog id="archive-review" class="price-review" aria-labelledby="archive-review-title">
+  <header class="row between price-review-head">
+    <h1 id="archive-review-title" data-i18n="backup.preview"></h1>
+    <form method="dialog"><button class="btn" autofocus data-i18n="priceReview.close"></button></form>
+  </header>
+  <div class="price-review-body">
+    <p id="archive-review-status" class="price-review-note" role="status"></p>
+    <div id="archive-review-data" hidden>
+      <p id="archive-review-range" class="price-review-note"></p>
+      <p id="archive-review-counts" class="price-review-note"></p>
+      <details id="archive-review-details">
+        <summary data-i18n="backup.details"></summary>
+        <ul id="archive-review-rows" class="price-review-list"></ul>
+        <button id="archive-review-more" type="button" class="link small-link" hidden></button>
+      </details>
+      <p id="archive-review-settings-note" class="price-review-note" data-i18n="backup.settingsNote" hidden></p>
+    </div>
+  </div>
+  <footer class="row price-review-foot price-review-controls">
+    <button id="archive-review-settings" type="button" class="btn" data-i18n="backup.applySettings" hidden></button>
+    <button id="archive-review-confirm" type="button" class="btn" data-i18n="backup.confirm" disabled></button>
+  </footer>
+</dialog>
 
 <dialog id="price-review" class="price-review" aria-labelledby="price-review-title">
   <header class="row between price-review-head">
@@ -415,6 +527,11 @@
       </label>
       <button id="price-review-preview" class="btn" type="button" data-i18n="priceReview.preview"></button>
     </div>
+    <div class="row between price-review-controls price-catalog">
+      <span id="price-review-catalog" class="price-review-note"></span>
+      <button id="price-review-sync" class="btn" type="button" data-i18n="priceSync.now"></button>
+    </div>
+    <p id="price-review-catalog-status" class="price-review-note" role="status" hidden></p>
     <p id="price-review-status" class="price-review-status" role="status"></p>
     <details id="price-review-backup" hidden>
       <summary data-i18n="priceReview.backup"></summary>
@@ -438,6 +555,18 @@
           <h2 id="price-review-unpriced-title" data-i18n="priceReview.unpricedTitle"></h2>
           <span id="price-review-diagnosis-dates" class="price-review-note"></span>
         </div>
+        <form id="price-bind" class="price-bind" hidden>
+          <p id="price-bind-model" class="mono"></p>
+          <label class="field">
+            <span data-i18n="priceBind.target"></span>
+            <select id="price-bind-target" required></select>
+          </label>
+          <div class="row price-review-actions">
+            <button id="price-bind-cancel" class="btn" type="button" data-i18n="priceBind.cancel"></button>
+            <button id="price-bind-save" class="btn" type="submit" data-i18n="priceBind.save"></button>
+          </div>
+          <p id="price-bind-status" class="price-review-note" role="status"></p>
+        </form>
         <p id="price-review-diagnosis-summary" class="price-review-note"></p>
         <p id="price-review-unpriced-empty" class="price-review-note" data-i18n="priceReview.noUnpriced"></p>
         <section id="price-review-missing-group" aria-labelledby="price-review-missing-title" hidden>
@@ -462,6 +591,25 @@
   <footer class="row price-review-foot">
     <button id="price-review-confirm" class="btn" type="button" data-i18n="priceReview.confirm" disabled></button>
   </footer>
+</dialog>
+
+<dialog id="source-diagnostics" class="price-review" aria-labelledby="source-diagnostics-title">
+  <header class="row between price-review-head">
+    <h1 id="source-diagnostics-title"></h1>
+    <form method="dialog"><button class="btn" autofocus data-i18n="priceReview.close"></button></form>
+  </header>
+  <div class="price-review-body">
+    <p id="source-diagnostics-status" role="status" class="price-review-note"></p>
+    <div id="source-diagnostics-result" hidden>
+      <dl class="source-diagnostics-fields">
+        <dt data-i18n="sourceDiag.paths"></dt><dd id="source-diagnostics-paths"></dd>
+        <dt data-i18n="sourceDiag.success"></dt><dd id="source-diagnostics-success"></dd>
+        <dt data-i18n="sourceDiag.requests"></dt><dd id="source-diagnostics-requests"></dd>
+        <dt data-i18n="sourceDiag.failure"></dt><dd id="source-diagnostics-failure"></dd>
+      </dl>
+      <button id="source-diagnostics-prices" class="btn" type="button" aria-haspopup="dialog" hidden></button>
+    </div>
+  </div>
 </dialog>
 
 

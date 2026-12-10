@@ -36,12 +36,13 @@ const dbName = "openclaw-agent.sqlite"
 
 func init() {
 	source.Register(source.Spec{
-		Source: OpenClaw,
-		Label:  "OpenClaw",
-		Color:  "#ef4444",
-		Detect: func(home string) bool { return len(stateDirs(home)) > 0 },
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		Source:          OpenClaw,
+		Label:           "OpenClaw",
+		Color:           "#ef4444",
+		Detect:          func(home string) bool { return len(stateDirs(home)) > 0 },
+		CollectionPaths: stateDirs,
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 

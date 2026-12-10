@@ -10,6 +10,18 @@ import (
 )
 
 func sessionAPI(mux *http.ServeMux, s *service.Service) {
+	mux.HandleFunc("POST /api/sessions/cost", func(w http.ResponseWriter, r *http.Request) {
+		var q service.CostSessionQuery
+		if !sessionJSON(w, r, &q) {
+			return
+		}
+		list, err := s.CostSessions(r.Context(), q)
+		if err != nil {
+			sessionError(w, err)
+			return
+		}
+		writeJSON(w, list)
+	})
 	mux.HandleFunc("POST /api/sessions/search", func(w http.ResponseWriter, r *http.Request) {
 		var q service.SessionSearch
 		if !sessionJSON(w, r, &q) {
@@ -70,7 +82,7 @@ func sessionJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func sessionError(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, service.ErrSessionDates):
+	case errors.Is(err, service.ErrSessionDates), errors.Is(err, service.ErrCostSessionQuery):
 		http.Error(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrNoSessionLog), errors.Is(err, service.ErrNoTranscript), errors.Is(err, service.ErrNoProjectDir):
 		http.Error(w, err.Error(), http.StatusNotFound)

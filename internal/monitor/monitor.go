@@ -43,6 +43,9 @@ type Monitor struct {
 	mu    sync.Mutex
 	tails map[string]*source.Tail
 
+	collectionMu sync.Mutex
+	collection   map[usage.Source]*collectionState
+
 	historyMu    sync.Mutex
 	retired      bool
 	archiveClock time.Time
@@ -219,6 +222,16 @@ func (m *Monitor) Seed(now time.Time) int {
 // ReplayHistory feeds a separate engine from the same enabled inputs that
 // have archived usage, leaving the running monitor's offsets untouched.
 func (m *Monitor) ReplayHistory(ctx context.Context, e *engine.Engine, sources map[usage.Source]bool, since, now time.Time) error {
+	return m.replayHistory(ctx, e, sources, since, now, false)
+}
+
+// ReplaySessionHistory uses the session search walk, including logs first
+// created before the selected range that were later resumed within it.
+func (m *Monitor) ReplaySessionHistory(ctx context.Context, e *engine.Engine, sources map[usage.Source]bool, since, now time.Time) error {
+	return m.replayHistory(ctx, e, sources, since, now, true)
+}
+
+func (m *Monitor) replayHistory(ctx context.Context, e *engine.Engine, sources map[usage.Source]bool, since, now time.Time, includeResumed bool) error {
 	var roots []source.Root
 	for _, root := range m.roots {
 		if sources[root.Source] {
@@ -233,7 +246,12 @@ func (m *Monitor) ReplayHistory(ctx context.Context, e *engine.Engine, sources m
 			}
 		}
 	}
-	NewWith(e, roots, pollers).seed(ctx, since, now)
+	replay := NewWith(e, roots, pollers)
+	if includeResumed {
+		replay.seedFiles(ctx, source.DiscoverSessionLogs(ctx, roots, since), since, now)
+	} else {
+		replay.seed(ctx, since, now)
+	}
 	return ctx.Err()
 }
 
@@ -241,7 +259,11 @@ func (m *Monitor) seed(ctx context.Context, since, now time.Time) int {
 	if ctx.Err() != nil {
 		return 0
 	}
-	found := source.Discover(m.roots, since)
+	found := source.DiscoverForCollection(ctx, m.roots, since, m.recordScan)
+	return m.seedFiles(ctx, found, since, now)
+}
+
+func (m *Monitor) seedFiles(ctx context.Context, found []source.Found, since, now time.Time) int {
 	m.seedTotal.Store(int64(len(found)))
 	m.seedDone.Store(0)
 	sort.Slice(found, func(i, j int) bool { return found[i].ModTime.Before(found[j].ModTime) })
@@ -255,9 +277,7 @@ func (m *Monitor) seed(ctx context.Context, since, now time.Time) int {
 				if ctx.Err() != nil {
 					return
 				}
-				if t.Read(m.dedup, m.Engine) == nil {
-					m.Engine.Agent(t.Parser.State())
-				}
+				m.readTail(t, true)
 				m.seedDone.Add(1)
 			}
 		})
@@ -281,6 +301,7 @@ queue:
 		if ctx.Err() != nil {
 			break
 		}
+		p.next = now.Add(p.every)
 		m.poll(ctx, p, now, since)
 	}
 	return len(found)
@@ -295,9 +316,7 @@ func (m *Monitor) follow(f source.Found) {
 	} else if t.ModTime.Equal(f.ModTime) && t.Size == f.Size {
 		return
 	}
-	if t.Read(m.dedup, m.Engine) == nil {
-		m.Engine.Agent(t.Parser.State())
-	}
+	m.readTail(t, true)
 }
 
 // poll runs one poller, unless its last run is still going.
@@ -306,8 +325,12 @@ func (m *Monitor) poll(ctx context.Context, p *polled, now, since time.Time) {
 		return
 	}
 	defer p.running.Store(false)
-	p.next = now.Add(p.every)
-	if err := p.p.Poll(ctx, since, now, m.dedup, m.Engine); err != nil {
+	sink := &pollObservation{Sink: m.Engine}
+	err := p.p.Poll(ctx, since, now, m.dedup, sink)
+	if ctx.Err() == nil {
+		m.recordPoll(p.src, sink, err)
+	}
+	if err != nil {
 		log.Printf("%s: %v", p.src, err)
 	}
 }
@@ -320,16 +343,14 @@ func (m *Monitor) Poll(now time.Time) {
 		if now.Sub(t.ModTime) > hotFor {
 			continue
 		}
-		if t.Read(m.dedup, m.Engine) == nil {
-			m.Engine.Agent(t.Parser.State())
-		}
+		m.readTail(t, false)
 	}
 }
 
 // Rediscover finds new and newly changed files, and forgets the ones no
 // longer in the kept days.
 func (m *Monitor) Rediscover(now time.Time) {
-	found := source.Discover(m.roots, now.Add(-48*time.Hour))
+	found := source.DiscoverForCollection(context.Background(), m.roots, now.Add(-48*time.Hour), m.recordScan)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, f := range found {
@@ -361,6 +382,7 @@ func (m *Monitor) Run(ctx context.Context) {
 			m.Poll(now)
 			for _, p := range m.pollers {
 				if !now.Before(p.next) {
+					p.next = now.Add(p.every)
 					go m.poll(ctx, p, now, m.Engine.SeedSince(now))
 				}
 			}

@@ -86,6 +86,7 @@ type Table struct {
 	unknownPrefix []struct{ value, reason string }
 
 	// from the user's custom prices (With)
+	bindings     map[modelBindingKey]string
 	sourceMult   map[usage.Source]float64
 	providerMult map[string]float64
 }
@@ -408,7 +409,7 @@ func (t *Table) Resolve(model, provider string) Resolution {
 			return r
 		}
 	}
-	return Resolution{Kind: Unknown}
+	return Resolution{Kind: Unknown, Fast: fast}
 }
 
 // cloud strips Bedrock and Vertex decorations: a region before a vendor,
@@ -483,7 +484,10 @@ const classCap = 100_000_000
 // CostOf prices tokens for a model at atMs (Unix ms; 0 = no period or
 // off-peak rule applies). fast is the response's own fast flag.
 func (t *Table) CostOf(model, provider string, tk usage.Tokens, fast bool, atMs int64) Cost {
-	res := t.Resolve(model, provider)
+	return costOf(t.Resolve(model, provider), tk, fast, atMs)
+}
+
+func costOf(res Resolution, tk usage.Tokens, fast bool, atMs int64) Cost {
 	switch res.Kind {
 	case Free:
 		return Cost{Known: true, Tier: -1}
@@ -536,7 +540,7 @@ func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
 	if strings.TrimSpace(r.Model) == "" {
 		return "missing_model", ""
 	}
-	res := t.Resolve(r.Model, r.Provider)
+	res := t.resolveResponse(r)
 	if res.noPublicRate {
 		return ReasonNoPublicRate, res.Reason
 	}
@@ -552,7 +556,7 @@ func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
 // ResponseCost prices a response at its end time, scaled by the user's
 // multiplier for its agent or provider, if any.
 func (t *Table) ResponseCost(r usage.Response) Cost {
-	c := t.CostOf(r.Model, r.Provider, r.Tokens, r.Fast, r.EndMs)
+	c := costOf(t.resolveResponse(r), r.Tokens, r.Fast, r.EndMs)
 	if f, ok := t.multiplier(r); ok && c.Known {
 		c.Pico = int64(float64(c.Pico) * f)
 		c.Micro = (c.Pico + 500_000) / 1_000_000

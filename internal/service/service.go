@@ -16,6 +16,7 @@ import (
 	"github.com/daemonx666/code-speed/internal/appdir"
 	"github.com/daemonx666/code-speed/internal/claudebridge"
 	"github.com/daemonx666/code-speed/internal/engine"
+	"github.com/daemonx666/code-speed/internal/icloudsync"
 	"github.com/daemonx666/code-speed/internal/monitor"
 	"github.com/daemonx666/code-speed/internal/plugin"
 	"github.com/daemonx666/code-speed/internal/pricing"
@@ -29,15 +30,22 @@ import (
 type Service struct {
 	Version string
 
-	mu          sync.Mutex
-	repriceMu   sync.Mutex
-	priceReview *pendingPriceReview
-	diagnosisMu sync.Mutex
-	diagnosis   pricingDiagnosisCache
-	settings    settings.Settings
-	mon         *monitor.Monitor
-	cancel      context.CancelFunc
-	ready       *atomic.Bool
+	mu            sync.Mutex
+	repriceMu     sync.Mutex
+	pricesMu      sync.Mutex
+	priceReview   *pendingPriceReview
+	diagnosisMu   sync.Mutex
+	diagnosis     pricingDiagnosisCache
+	costDayMu     sync.Mutex
+	costDay       costDayCache
+	archiveReview *pendingArchiveRestore
+	icloud        *icloudsync.Client
+	icloudWake    chan struct{}
+	icloudCancel  context.CancelFunc
+	settings      settings.Settings
+	mon           *monitor.Monitor
+	cancel        context.CancelFunc
+	ready         *atomic.Bool
 	// SettingsError is why the settings file couldn't be read, if it couldn't
 	SettingsError error
 	// OnSettings is called after the settings change (the tray relabels)
@@ -93,7 +101,7 @@ func (s *Service) RepairBridge() error {
 
 // New loads the settings and prepares a monitor; Start runs it.
 func New(version string) *Service {
-	s := &Service{Version: version}
+	s := &Service{Version: version, icloud: icloudsync.New(appdir.Dir()), icloudWake: make(chan struct{}, 1)}
 	s.settings, s.SettingsError = settings.Load(appdir.Settings())
 	s.Plugins = plugin.LoadAll()
 	s.mon, s.ready = s.newMonitor(), &atomic.Bool{}
@@ -136,6 +144,9 @@ func (s *Service) Start() {
 	go func() {
 		m.Seed(time.Now())
 		ready.Store(true)
+		if settings.ICloudSupported() {
+			go s.runICloud(ctx, m)
+		}
 		m.Run(ctx)
 	}()
 }
@@ -189,7 +200,9 @@ var (
 // PriceReview is the preview shown before applying a history update.
 type PriceReview struct {
 	engine.RepricePreview
-	ID string `json:"id,omitempty"`
+	ID            string `json:"id,omitempty"`
+	PricesVersion int    `json:"pricesVersion"`
+	PricesUpdated string `json:"pricesUpdated"`
 }
 
 // pendingPriceReview is protected by repriceMu.
@@ -233,7 +246,15 @@ func (s *Service) PreviewReprice(ctx context.Context, months int, diagnosis engi
 		return PriceReview{}, engine.ErrStaleReprice
 	}
 	plan := m.Engine.PreviewReprice(replay, since, now, diagnosis)
-	result := PriceReview{RepricePreview: plan.Preview}
+	table := m.Engine.Prices()
+	result := PriceReview{
+		RepricePreview: plan.Preview, PricesVersion: table.Version, PricesUpdated: table.Updated,
+	}
+	for i := range result.Unpriced {
+		issue := &result.Unpriced[i]
+		issue.CanBind = issue.Reason != "priced_now" && issue.Reason != pricing.ReasonNoPublicRate &&
+			table.CanBind(usage.Response{Source: issue.Source, Model: issue.Model})
+	}
 	if plan.Preview.Changed != 0 {
 		result.ID = rand.Text()
 		s.priceReview = &pendingPriceReview{result.ID, m, plan}
@@ -309,6 +330,10 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 	}
 	restart := moved || !maps.Equal(n.Sources, s.settings.Sources)
 	archiveChanged := n.Archive != s.settings.Archive
+	icloudChanged := n.ICloudSync != s.settings.ICloudSync
+	if icloudChanged && s.icloudCancel != nil {
+		s.icloudCancel()
+	}
 	s.settings = n
 	running := s.cancel != nil
 	if restart {
@@ -329,6 +354,9 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 	s.mu.Unlock()
 	if restart && running {
 		s.Start()
+	}
+	if icloudChanged && n.ICloudSync {
+		s.signalICloud()
 	}
 	if cb != nil {
 		cb(n)

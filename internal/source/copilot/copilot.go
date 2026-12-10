@@ -24,12 +24,13 @@ const Copilot usage.Source = "copilot"
 
 func init() {
 	source.Register(source.Spec{
-		Source: Copilot,
-		Label:  "Copilot CLI",
-		Color:  "#db2777",
-		Detect: func(string) bool { _, err := os.Stat(DBPath()); return err == nil },
-		Poller: func() source.Poller { return &poller{} },
-		Every:  5 * time.Second,
+		Source:          Copilot,
+		Label:           "Copilot CLI",
+		Color:           "#db2777",
+		Detect:          func(string) bool { _, err := os.Stat(DBPath()); return err == nil },
+		CollectionPaths: func(string) []string { return []string{DBPath()} },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           5 * time.Second,
 	})
 }
 
@@ -168,15 +169,21 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		return nil
 	}
 	if err := p.ensure(path); err != nil {
+		source.ReportCollectionRead(sink, path, err)
 		return err
 	}
-	if p.db == nil || p.query == "" {
+	if p.db == nil {
+		return nil
+	}
+	if p.query == "" {
+		source.ReportCollectionRead(sink, path, source.ErrUnsupportedCollection)
 		return nil
 	}
 	if err := p.read(ctx, since.UnixMilli(), path, d, sink); err != nil {
 		p.close()
 		return err
 	}
+	source.ReportCollectionRead(sink, path, nil)
 	return nil
 }
 

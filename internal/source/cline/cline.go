@@ -61,6 +61,17 @@ func init() {
 			Label:  k.label,
 			Color:  k.color,
 			Detect: func(home string) bool { return k.detect(env{home: home, goos: runtime.GOOS, getenv: os.Getenv}) },
+			CollectionPaths: func(home string) []string {
+				env := env{home: home, goos: runtime.GOOS, getenv: os.Getenv}
+				var paths []string
+				for _, store := range k.storesA(env) {
+					paths = append(paths, filepath.Join(store.root, "tasks"))
+				}
+				if k.sdk {
+					paths = append(paths, env.sessionsDir())
+				}
+				return paths
+			},
 			Poller: func() source.Poller { return &poller{k: k} },
 			Every:  5 * time.Second,
 		})

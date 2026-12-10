@@ -28,6 +28,7 @@ import (
 // scales a response's cost: its source's, else its provider's.
 type Custom struct {
 	Models      []rawModel `json:"models"`
+	Bindings    []Binding  `json:"bindings,omitempty"`
 	Multipliers struct {
 		Sources   map[usage.Source]float64 `json:"sources"`
 		Providers map[string]float64       `json:"providers"`
@@ -70,7 +71,7 @@ func (c *Custom) Count() int {
 	if c == nil {
 		return 0
 	}
-	return len(c.Models)
+	return len(c.Models) + len(c.Bindings)
 }
 
 // With returns a copy of t with c's models and multipliers on top.
@@ -92,6 +93,17 @@ func (t *Table) With(c *Custom) (*Table, error) {
 		for _, a := range rm.Aliases {
 			n.byKey[strings.ToLower(strings.TrimSpace(a))] = m
 		}
+	}
+	n.bindings = make(map[modelBindingKey]string, len(c.Bindings))
+	for _, binding := range c.Bindings {
+		key, target, err := binding.normalize()
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := n.bindings[key]; exists {
+			return nil, fmt.Errorf("duplicate model binding for %s", binding.Model)
+		}
+		n.bindings[key] = target
 	}
 	n.sourceMult = map[usage.Source]float64{}
 	maps.Copy(n.sourceMult, c.Multipliers.Sources)

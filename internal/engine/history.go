@@ -24,10 +24,11 @@ const historyVersion = 4
 type historyFile struct {
 	Version int `json:"version"`
 	// Closed is, per agent, the last day counted here
-	Closed         map[usage.Source]string `json:"closed"`
-	Days           []*day                  `json:"days"`
-	CheckpointTime int64                   `json:"checkpointMs,omitzero"`
-	Checkpoint     []checkpointEntry       `json:"checkpoint,omitempty"`
+	Closed         map[usage.Source]string          `json:"closed"`
+	Restored       map[usage.Source]map[string]bool `json:"restored,omitempty"`
+	Days           []*day                           `json:"days"`
+	CheckpointTime int64                            `json:"checkpointMs,omitzero"`
+	Checkpoint     []checkpointEntry                `json:"checkpoint,omitempty"`
 }
 
 // SetSources tells the engine which agents are being read, so the history
@@ -92,6 +93,7 @@ func (e *Engine) LoadHistory(path string) error {
 	for src, c := range h.Closed {
 		e.closed[src] = c
 	}
+	e.restored = h.Restored
 	e.restoreCheckpoint(h)
 	return nil
 }
@@ -137,7 +139,7 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 
 // history builds a file snapshot through the given day with e.mu held.
 func (e *Engine) history(through string) historyFile {
-	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed),
+	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed), Restored: e.restored,
 		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint}
 	for date, d := range e.days {
 		if date <= through {
@@ -219,6 +221,9 @@ func (e *Engine) Forget(src usage.Source) {
 	e.checkpoint = slices.DeleteFunc(e.checkpoint, func(saved checkpointEntry) bool { return saved.Response.Source == src })
 	maps.DeleteFunc(e.openUsage, func(_ string, en *entry) bool { return en.r.Source == src })
 	for _, d := range e.days {
+		if e.restored[src][d.date] {
+			continue
+		}
 		if a := d.bySource[src]; a != nil {
 			d.total.sub(a)
 			delete(d.bySource, src)

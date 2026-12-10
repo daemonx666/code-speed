@@ -37,8 +37,9 @@ func init() {
 			}
 			return false
 		},
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		CollectionPaths: func(string) []string { return defaultDatabases() },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 

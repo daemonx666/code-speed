@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,9 @@ const (
 	MenuSpeedCost = "speed-cost" // live tok/s and today's cost
 	MenuCost      = "cost"       // today's cost
 	MenuIcon      = "icon"       // the icon alone
+	MenuSmart     = "smart"      // live speed and cost, or labelled daily cost
+	MenuQuota     = "quota"      // the tightest quota or the chosen tool
+	MenuCompact   = "compact"    // one metric at a time
 
 	NumbersMetric = "metric" // 12.3K, 4.56M, 1.2B
 	NumbersCJK    = "cjk"    // 1.23万, 4.56亿
@@ -40,10 +44,11 @@ const (
 
 // Settings is the user's choices.
 type Settings struct {
-	Language string `json:"language"`
-	MenuBar  string `json:"menuBar"`
-	Theme    string `json:"theme"`
-	Numbers  string `json:"numbers"`
+	Language        string       `json:"language"`
+	MenuBar         string       `json:"menuBar"`
+	MenuQuotaSource usage.Source `json:"menuQuotaSource,omitempty"`
+	Theme           string       `json:"theme"`
+	Numbers         string       `json:"numbers"`
 	// Sources turns agents on or off; an agent not listed keeps its
 	// default: local ones on, online ones off.
 	Sources map[usage.Source]bool `json:"sources,omitempty"`
@@ -95,6 +100,8 @@ type Settings struct {
 	// Orb is the small always-on-top speed window.
 	Orb     Orb             `json:"orb"`
 	Archive ArchiveSchedule `json:"archive"`
+	// ICloudSync opts this Mac into exporting numeric usage summaries.
+	ICloudSync bool `json:"iCloudSync,omitzero"`
 	// AutoUpdate installs a newer release as soon as the update check
 	// finds one, and restarts.
 	AutoUpdate bool `json:"autoUpdate,omitempty"`
@@ -158,6 +165,10 @@ func cleanSources(in []usage.Source) []usage.Source {
 
 // Alerts are the desktop notifications.
 type Alerts struct {
+	// CostJump is opt-in and compares today with yesterday at the same hour.
+	CostJump        bool    `json:"costJump,omitzero"`
+	CostJumpPercent float64 `json:"costJumpPercent,omitzero"`
+	CostJumpUSD     float64 `json:"costJumpUSD,omitzero"`
 	// Quota: a window's use reaches one of these percents (each once a
 	// window); empty: none
 	Quota []float64 `json:"quota"`
@@ -188,7 +199,7 @@ var Currencies = map[string]string{"USD": "$", "CNY": "¥", "EUR": "€", "GBP":
 // Default is a fresh install's settings.
 func Default() Settings {
 	return Settings{Language: LangAuto, MenuBar: MenuSpeed, Theme: ThemeAuto, Numbers: NumbersMetric,
-		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true},
+		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true, CostJumpPercent: 50, CostJumpUSD: 5},
 		StatusCheck: true,
 		Archive:     ArchiveSchedule{Time: DefaultArchiveTime},
 		Currency:    Currency{Code: "USD", Rate: 1}}
@@ -203,16 +214,23 @@ func oneOf(v, def string, allowed ...string) string {
 	return def
 }
 
+// ICloudSupported reports whether this build can use the Mac sync folder.
+func ICloudSupported() bool { return runtime.GOOS == "darwin" }
+
 // Normalize replaces values this version doesn't know with the defaults.
 func (s Settings) Normalize() Settings {
 	d := Default()
+	s.ICloudSync = s.ICloudSync && ICloudSupported()
 	if clock, err := time.Parse("15:04", s.Archive.Time); err == nil {
 		s.Archive.Time = clock.Format("15:04")
 	} else {
 		s.Archive.Time = d.Archive.Time
 	}
 	s.Language = oneOf(s.Language, d.Language, LangAuto, LangEN, LangZH)
-	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon)
+	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon, MenuSmart, MenuQuota, MenuCompact)
+	if len(s.MenuQuotaSource) > 64 {
+		s.MenuQuotaSource = ""
+	}
 	s.Theme = oneOf(s.Theme, d.Theme, ThemeAuto, ThemeLight, ThemeDark)
 	s.Numbers = oneOf(s.Numbers, d.Numbers, NumbersMetric, NumbersCJK)
 	var quota []float64
@@ -222,6 +240,12 @@ func (s Settings) Normalize() Settings {
 		}
 	}
 	s.Alerts.Quota = quota
+	if !(s.Alerts.CostJumpPercent > 0 && s.Alerts.CostJumpPercent <= 10_000) {
+		s.Alerts.CostJumpPercent = d.Alerts.CostJumpPercent
+	}
+	if !(s.Alerts.CostJumpUSD > 0 && s.Alerts.CostJumpUSD < 1e7) {
+		s.Alerts.CostJumpUSD = d.Alerts.CostJumpUSD
+	}
 	if !(s.Budget.Daily >= 0 && s.Budget.Daily < 1e7) {
 		s.Budget.Daily = 0
 	}

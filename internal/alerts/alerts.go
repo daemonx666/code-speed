@@ -23,7 +23,7 @@ import (
 type Alert struct {
 	Key    string       `json:"key"`
 	AtMs   int64        `json:"atMs"`
-	Kind   string       `json:"kind"` // quota, pace, budget, peak
+	Kind   string       `json:"kind"` // quota, pace, budget, cost-jump, peak
 	Source usage.Source `json:"source,omitempty"`
 	Title  string       `json:"title"`
 	Body   string       `json:"body"`
@@ -175,6 +175,16 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 		}
 	}
 
+	if st.Alerts.CostJump && s.YesterdayCostMicro > 0 {
+		delta := s.Today.CostMicro - s.YesterdayCostMicro
+		percent := float64(delta) * 100 / float64(s.YesterdayCostMicro)
+		if delta > 0 && float64(delta) >= st.Alerts.CostJumpUSD*1e6 && percent >= st.Alerts.CostJumpPercent {
+			fire(Alert{Key: "cost-jump:" + s.Today.Date, Kind: "cost-jump",
+				Title: fmt.Sprintf(w.costJumpTitle, percent), Body: fmt.Sprintf(w.costJumpBody,
+					money(s.Today.CostMicro, st.Currency), money(delta, st.Currency))})
+		}
+	}
+
 	// a speed record: 10 % over the day's best so far, at least 20 tok/s,
 	// at most every 30 minutes, never the day's first reading
 	if s.Today.Date != c.peakDay {
@@ -216,6 +226,7 @@ type lang struct {
 	quotaTitle, paceTitle, paceBody, resets string
 	budgetDay, budgetMonth, budgetBody      string
 	peakTitle, peakBody                     string
+	costJumpTitle, costJumpBody             string
 	fiveHour, sevenDay, month               string
 	minutes, hours, days                    string
 	zh                                      bool
@@ -227,6 +238,7 @@ func words(l string) lang {
 			quotaTitle: "%s 额度已用 %.0f%%", paceTitle: "%s 额度按当前速度会提前用完",
 			paceBody: "已用 %.0f%%，预计 %s后用完，%s后才重置", resets: "%s后重置",
 			budgetDay: "今日费用已达预算的 %d%%", budgetMonth: "本月费用已达预算的 %d%%", budgetBody: "已花 %s（预算 %s，按 API 价格）",
+			costJumpTitle: "今日估算费用较昨日同期上升 %.0f%%", costJumpBody: "今日 %s，增加 %s",
 			peakTitle: "新的速度纪录：%.0f tok/s", peakBody: "今日之前最高 %.0f tok/s",
 			fiveHour: "5 小时", sevenDay: "每周", month: "每月", minutes: "%d 分钟", hours: "%d 小时 %d 分", days: "%d 天 %d 小时", zh: true,
 		}
@@ -235,6 +247,7 @@ func words(l string) lang {
 		quotaTitle: "%s quota at %.0f%%", paceTitle: "%s quota will run out before it resets",
 		paceBody: "%.0f%% used; at this pace it runs out in %s, and resets in %s", resets: "Resets in %s",
 		budgetDay: "Today's spend reached %d%% of the budget", budgetMonth: "This month's spend reached %d%% of the budget", budgetBody: "%s spent of %s (API price)",
+		costJumpTitle: "Estimated cost up %.0f%% vs yesterday at this hour", costJumpBody: "Today %s, up %s",
 		peakTitle: "New speed record: %.0f tok/s", peakBody: "Today's best before was %.0f tok/s",
 		fiveHour: "5-hour", sevenDay: "weekly", month: "monthly", minutes: "%d min", hours: "%dh %dm", days: "%dd %dh",
 	}

@@ -2,6 +2,7 @@ package source
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,6 +33,9 @@ type Spec struct {
 	Match func(path string) bool
 	// New returns the parser of one file.
 	New func(path string, d *Dedup, sink Sink) Parser
+
+	// CollectionPaths lists the local files or folders used by a poller.
+	CollectionPaths func(home string) []string
 
 	// Poller is set for agents that are read whole, Every apart.
 	Poller func() Poller
@@ -91,6 +95,25 @@ type Poller interface {
 	// (upserts by key), quotas and agent states. The first call reads
 	// everything that ended at or after since.
 	Poll(ctx context.Context, since, now time.Time, d *Dedup, sink Sink) error
+}
+
+// ErrUnsupportedCollection identifies a detected input whose format cannot be read.
+var ErrUnsupportedCollection = errors.New("unsupported collection format")
+
+// ReportCollectionRead exposes an actual read to a monitoring sink, when
+// supported. Replays and other sinks can ignore collection status.
+func ReportCollectionRead(sink Sink, path string, err error) {
+	if observer, ok := sink.(interface{ CollectionRead(string, error) }); ok {
+		observer.CollectionRead(path, err)
+	}
+}
+
+// PollerPaths returns the local paths the source probes on this machine.
+func (s Spec) PollerPaths() []string {
+	if s.CollectionPaths == nil {
+		return nil
+	}
+	return s.CollectionPaths(homeDir())
 }
 
 var (

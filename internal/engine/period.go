@@ -71,7 +71,8 @@ type PeriodView struct {
 
 	// Prev is the period before, as long, to compare with: yesterday up to
 	// this hour, the 7, 30 days or 12 months before. nil for "all".
-	Prev *Prev `json:"prev,omitempty"`
+	Prev        *Prev            `json:"prev,omitempty"`
+	Attribution *CostAttribution `json:"attribution,omitempty"`
 }
 
 // Prev is the totals of the period before.
@@ -98,6 +99,16 @@ func newDims() *dims {
 }
 
 func (m *dims) add(d *day) {
+	m.addUsage(d)
+	for k, x := range d.dists {
+		if m.dists[k] == nil {
+			m.dists[k] = &Dist{}
+		}
+		m.dists[k].add(x)
+	}
+}
+
+func (m *dims) addUsage(d *day) {
 	m.total.add(&d.total)
 	for k, a := range d.bySource {
 		get(m.bySource, k).add(a)
@@ -110,12 +121,6 @@ func (m *dims) add(d *day) {
 	}
 	for k, a := range d.byEffort {
 		get(m.byEffort, k).add(a)
-	}
-	for k, x := range d.dists {
-		if m.dists[k] == nil {
-			m.dists[k] = &Dist{}
-		}
-		m.dists[k].add(x)
 	}
 }
 
@@ -210,6 +215,15 @@ func addPoint(p *Point, src usage.Source, tokens, output, cost, req int64) {
 // Period computes a period's view at nowMs. focus narrows the rows to one
 // bar of the chart (see PeriodView.Focus); "" for none.
 func (e *Engine) Period(nowMs int64, period string, focus ...string) PeriodView {
+	return e.period(nowMs, period, nil, focus...)
+}
+
+// PeriodWithAttribution attaches a comparison to the same totals as the chart.
+func (e *Engine) PeriodWithAttribution(nowMs int64, period string, baseline CostDayBaseline, focus ...string) PeriodView {
+	return e.period(nowMs, period, &baseline, focus...)
+}
+
+func (e *Engine) period(nowMs int64, period string, baseline *CostDayBaseline, focus ...string) PeriodView {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	now := time.UnixMilli(nowMs).In(e.loc)
@@ -275,6 +289,9 @@ func (e *Engine) Period(nowMs int64, period string, focus ...string) PeriodView 
 		e.focus(&v, days, today, focus[0])
 	}
 	v.Prev = e.prev(now, v.Period)
+	if baseline != nil && v.Prev != nil {
+		v.Attribution = e.costAttribution(now, &v, all, *baseline)
+	}
 
 	switch v.Period {
 	case PeriodDay:

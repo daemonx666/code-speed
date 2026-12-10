@@ -86,9 +86,10 @@ type Snapshot struct {
 		ByModel  []Row         `json:"byModel"`
 		Pricing  PricingCounts `json:"pricing"`
 	} `json:"today"`
-	Week   []DayTotal    `json:"week"` // oldest first, today last
-	Agents []Agent       `json:"agents"`
-	Quotas []usage.Quota `json:"quotas"`
+	YesterdayCostMicro int64         `json:"-"`
+	Week               []DayTotal    `json:"week"` // oldest first, today last
+	Agents             []Agent       `json:"agents"`
+	Quotas             []usage.Quota `json:"quotas"`
 	// Pending counts the replies of the last half hour whose usage the log
 	// hasn't settled yet (still streaming): their numbers can still change
 	Pending       int    `json:"pending,omitempty"`
@@ -155,6 +156,7 @@ func (e *Engine) Snapshot(nowMs int64) Snapshot {
 	s.Today.ByModel = rows(today.byModel, func(k modelKey) (string, string, usage.Source) { return k.Model, k.Model, k.Source })
 
 	t := time.UnixMilli(nowMs).In(e.loc)
+	s.YesterdayCostMicro = e.prev(t, PeriodDay).CostMicro
 	for i := HistoryDays - 1; i >= 0; i-- {
 		date := t.AddDate(0, 0, -i).Format("2006-01-02")
 		dt := DayTotal{Date: date}

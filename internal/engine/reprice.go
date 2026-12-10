@@ -255,7 +255,7 @@ func (e *Engine) ApplyReprice(ctx context.Context, plan *RepricePlan, path strin
 		return result, nil
 	}
 
-	backup, err := backupHistory(path)
+	backup, err := backupHistory(path, "reprice")
 	if err != nil {
 		return RepriceResult{}, err
 	}
@@ -273,12 +273,12 @@ func (e *Engine) ApplyReprice(ctx context.Context, plan *RepricePlan, path strin
 	return result, nil
 }
 
-func backupHistory(path string) (string, error) {
+func backupHistory(path, purpose string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
 	}
-	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".reprice-*")
+	file, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+"."+purpose+"-*")
 	if err != nil {
 		return "", err
 	}

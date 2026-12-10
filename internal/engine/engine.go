@@ -50,7 +50,8 @@ type Engine struct {
 	checkpoint     []checkpointEntry
 	// closed is, per agent, the last day kept in the history file:
 	// responses that end on or before it are already counted there
-	closed map[usage.Source]string
+	closed   map[usage.Source]string
+	restored map[usage.Source]map[string]bool // individually restored days, including gaps above closed
 	// active lists the agents being read; nil: every agent seen
 	active []usage.Source
 	agents map[string]usage.AgentState
@@ -81,7 +82,7 @@ func (e *Engine) Response(r usage.Response) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	date := e.dayOf(r.EndMs)
-	if date <= e.closed[r.Source] {
+	if date <= e.closed[r.Source] || e.restored[r.Source][date] {
 		return // counted in the history file already
 	}
 	old := e.known[r.Key]

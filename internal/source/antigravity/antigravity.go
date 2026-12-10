@@ -30,6 +30,13 @@ func init() {
 		Label:  "Antigravity",
 		Color:  "#22c55e",
 		Detect: Detect,
+		CollectionPaths: func(home string) []string {
+			dirs := Stores(home)
+			for i := range dirs {
+				dirs[i] = filepath.Join(dirs[i], "conversations")
+			}
+			return dirs
+		},
 		Poller: func() source.Poller { return &poller{} },
 		Every:  5 * time.Second,
 	})
@@ -88,7 +95,7 @@ type dbFile struct {
 
 // discover lists the conversation databases of the stores: regular files
 // (never symlinks) whose name is a UUID followed by .db.
-func discover(home string) []dbFile {
+func discover(home string, observers ...source.Sink) []dbFile {
 	var out []dbFile
 	for _, s := range Stores(home) {
 		if strings.HasSuffix(s, "-backup") {
@@ -97,6 +104,9 @@ func discover(home string) []dbFile {
 		dir := filepath.Join(s, "conversations")
 		ents, err := os.ReadDir(dir)
 		if err != nil {
+			if len(observers) > 0 && !os.IsNotExist(err) {
+				source.ReportCollectionRead(observers[0], dir, err)
+			}
 			continue
 		}
 		for _, e := range ents {
@@ -150,7 +160,7 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 }
 
 func (p *poller) poll(ctx context.Context, since, now time.Time, d *source.Dedup, sink source.Sink, first bool) error {
-	files := discover(p.homeDir())
+	files := discover(p.homeDir(), sink)
 	// the oldest first: the first database that emits a key owns it
 	sort.Slice(files, func(i, j int) bool {
 		if !files[i].mod.Equal(files[j].mod) {
@@ -170,6 +180,11 @@ func (p *poller) poll(ctx context.Context, since, now time.Time, d *source.Dedup
 			continue
 		}
 		res, err := readDB(ctx, f.path)
+		if res == nil && err == nil {
+			source.ReportCollectionRead(sink, f.path, source.ErrUnsupportedCollection)
+		} else {
+			source.ReportCollectionRead(sink, f.path, err)
+		}
 		if err != nil || res == nil {
 			if err == nil {
 				p.seen[f.path] = f.mod // not a conversation database

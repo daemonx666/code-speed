@@ -72,6 +72,15 @@ func (s *Service) RootsOf() map[usage.Source][]string {
 	return m
 }
 
+// SourcePaths returns configured inputs even when a tool is turned off.
+func (s *Service) SourcePaths(spec source.Spec) []string {
+	paths := spec.PollerPaths()
+	for _, root := range source.RootsWith(func(id usage.Source) bool { return id == spec.Source }, extraOf(s.Settings())) {
+		paths = append(paths, root.Dir)
+	}
+	return paths
+}
+
 // synced is the downloaded price table's folder.
 func synced() pricing.Synced { return pricing.Synced{Dir: filepath.Join(appdir.Dir(), "prices")} }
 
@@ -101,11 +110,34 @@ func (s *Service) SyncPrices(ctx context.Context, force bool) (bool, error) {
 	if !force && !s.Settings().PriceSync {
 		return false, nil
 	}
+	s.pricesMu.Lock()
+	defer s.pricesMu.Unlock()
 	changed, err := synced().Sync(ctx, syncClient, time.Now())
 	if changed {
 		s.Reload()
 	}
 	return changed, err
+}
+
+// BindPrice adds a single tool/model binding without replacing the price file.
+func (s *Service) BindPrice(binding pricing.Binding) error {
+	s.pricesMu.Lock()
+	defer s.pricesMu.Unlock()
+	if _, ok := source.Lookup(binding.Source); !ok {
+		return errors.New("unknown tool")
+	}
+	custom, err := s.CustomPrices()
+	if err != nil {
+		return err
+	}
+	table, err := synced().Current(time.Now()).With(custom)
+	if err != nil {
+		return err
+	}
+	if err := table.WithBinding(custom, binding); err != nil {
+		return err
+	}
+	return s.saveCustomPrices(custom)
 }
 
 // PriceSyncDue reports whether a daily sync is due: a day since the last

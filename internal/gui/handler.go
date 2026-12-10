@@ -44,6 +44,7 @@ type view struct {
 	SeedTotal     int64                 `json:"seedTotal"`
 	HistoryEnd    string                `json:"historyEnd,omitempty"` // last day in the history file
 	ArchiveStatus monitor.ArchiveStatus `json:"archiveStatus"`
+	MenuBar       *trayStatus           `json:"menuBar,omitempty"`
 	engine.Snapshot
 	Sources []engine.SourceInfo `json:"sources"` // labels and colours of every agent
 }
@@ -111,9 +112,10 @@ type priceTable struct {
 }
 
 type settingsView struct {
-	Settings settings.Settings `json:"settings"`
-	Sources  []sourceView      `json:"sources"`
-	DataDir  string            `json:"dataDir"`
+	Settings        settings.Settings `json:"settings"`
+	ICloudSupported bool              `json:"iCloudSupported"`
+	Sources         []sourceView      `json:"sources"`
+	DataDir         string            `json:"dataDir"`
 	// ClaudeBridge is the status-line bridge's state (claudebridge.Status*)
 	ClaudeBridge string `json:"claudeBridge"`
 	// CanBridge: this build can install the bridge
@@ -146,7 +148,7 @@ func allSources() []engine.SourceInfo {
 
 func settingsOf(s *service.Service) settingsView {
 	st := s.Settings()
-	v := settingsView{Settings: st, DataDir: appdir.Dir(), Version: s.Version,
+	v := settingsView{Settings: st, ICloudSupported: settings.ICloudSupported(), DataDir: appdir.Dir(), Version: s.Version,
 		ClaudeBridge: claudebridge.Status(), CanBridge: s.HelperPath != "",
 		PluginDir: plugin.Dir(), Plugins: s.Plugins, PricesPath: appdir.CustomPrices(), PricesCount: s.PricesCount}
 	if s.PricesError != nil {
@@ -181,6 +183,7 @@ func writeJSON(w http.ResponseWriter, v any) {
 //
 //	GET  /api/snapshot           live speed, today, quotas, sessions
 //	GET  /api/period?p=week[&focus=2026-11-12]  usage of a period in every dimension, rows narrowed to a bar
+//	GET  /api/period?p=week&attribution=1        include the change in cost by project, model, and tool
 //	GET  /api/sessions[?since=week] today's (or the week's) sessions with their totals
 //	GET  /api/session?id=…       one session, request by request
 //	GET  /api/activity           the last 53 weeks, day by day, with streaks
@@ -205,11 +208,17 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		v.ArchiveStatus = m.ArchiveStatus()
 		if v.Ready {
 			v.Snapshot = m.Engine.Snapshot(time.Now().UnixMilli())
+			st := s.Settings()
+			v.MenuBar = new(trayStatusOf(v.Snapshot, st, Lang(st, r.Header.Get("Accept-Language"))))
 		}
 		writeJSON(w, v)
 	})
 	mux.HandleFunc("/api/period", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
+		if q.Get("attribution") == "1" {
+			writeJSON(w, s.AttributionPeriod(r.Context(), q.Get("p"), q.Get("focus")))
+			return
+		}
 		writeJSON(w, s.Monitor().Engine.Period(time.Now().UnixMilli(), q.Get("p"), q.Get("focus")))
 	})
 	mux.HandleFunc("/api/live", func(w http.ResponseWriter, r *http.Request) {
@@ -276,6 +285,8 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		writeJSON(w, s.Monitor().Engine.Sessions(since.UnixMilli()))
 	})
 	sessionAPI(mux, s)
+	archiveAPI(mux, s)
+	icloudAPI(mux, s)
 	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
 		d, ok := s.Session(r.Context(), r.URL.Query().Get("id"))
 		if !ok {
@@ -319,6 +330,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		}
 		return true
 	}
+	registerCollectionRoutes(mux, s, post)
 	libraryRoutes(mux, library.New(appdir.Dir()), post)
 	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.Alerts().Recent())

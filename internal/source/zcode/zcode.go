@@ -24,9 +24,10 @@ const ZCode usage.Source = "zcode"
 func init() {
 	source.Register(source.Spec{
 		Source: ZCode, Label: "ZCode", Color: "#6366f1",
-		Detect: func(string) bool { p := DBPath(); return p != "" && exists(p) },
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		Detect:          func(string) bool { p := DBPath(); return p != "" && exists(p) },
+		CollectionPaths: func(string) []string { return []string{DBPath()} },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 
@@ -209,15 +210,21 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		p.last = map[string]int64{}
 	}
 	if err := p.ensure(path); err != nil {
+		source.ReportCollectionRead(sink, path, err)
 		return err
 	}
-	if p.db == nil || !p.ok {
+	if p.db == nil {
+		return nil
+	}
+	if !p.ok {
+		source.ReportCollectionRead(sink, path, source.ErrUnsupportedCollection)
 		return nil
 	}
 	if err := p.poll(ctx, since.UnixMilli(), first, path, d, sink); err != nil {
 		p.close()
 		return err
 	}
+	source.ReportCollectionRead(sink, path, nil)
 	return nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
@@ -174,6 +175,17 @@ func Run(version string) error {
 		Windows:         application.WindowsWindow{HiddenOnTaskbar: true},
 	})
 	tray.AttachWindow(panel).WindowOffset(6)
+	ns.OnNotificationResponse(func(result notifications.NotificationResult) {
+		r := result.Response
+		if result.Error != nil || r.ActionIdentifier != notifications.DefaultActionIdentifier ||
+			!strings.HasPrefix(r.ID, "cost-jump:") {
+			return
+		}
+		application.InvokeAsync(func() {
+			tray.ShowWindow()
+			panel.ExecJS("location.hash = 'cost-jump'")
+		})
+	})
 
 	t := menuText[Lang(svc.Settings(), pageLang)]
 	menu := app.NewMenu()
@@ -326,18 +338,24 @@ func Run(version string) error {
 				continue
 			}
 			s := svc.Monitor().Engine.Snapshot(time.Now().UnixMilli())
-			label := TrayText(svc.Settings().MenuBar, s, cli.Speed, svc.Settings().Currency.Format)
+			st := svc.Settings()
+			language := lang()
+			label := trayStatusOf(s, st, language).text(st)
 			// SetLabel goes through the main thread; only when it changes
 			if label != last {
 				tray.SetLabel(label) // macOS only; a no-op elsewhere
 				last = label
 			}
-			tray.SetTooltip(cli.Line(s))
+			tooltip := cli.Line(s)
+			if label != "" && runtime.GOOS != "darwin" {
+				tooltip = label + "\n" + tooltip
+			}
+			tray.SetTooltip(tooltip)
 
 			mu.Lock()
 			canNotify := notifyOK
 			mu.Unlock()
-			for _, a := range svc.Alerts().Check(s, svc.Settings(), lang()) {
+			for _, a := range svc.Alerts().Check(s, st, language) {
 				if !canNotify {
 					continue // still in the panel's list
 				}

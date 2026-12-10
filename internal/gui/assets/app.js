@@ -243,6 +243,7 @@ function showTab(name, focus) {
   if (name === "stats") refreshPeriod();
   if (name === "settings") refreshSettings();
   if (name === "sessions") refreshSessions();
+  refreshICloud();
 }
 for (const tab of tabs) {
   tab.addEventListener("click", () => showTab(tab.id.slice(4)));
@@ -317,32 +318,73 @@ $("spark").addEventListener("mouseleave", () => {
   hideTip();
 });
 
-function sessionItem(a, nowMs) {
+function sessionItem(a) {
   const li = el("li");
-  if (a.id) li.addEventListener("click", () => openSession(a.id));
-  const head = el("div", "s-head");
+  const entry = a.id ? el("button", "session-row") : li;
+  if (a.id) {
+    entry.type = "button";
+    entry.dataset.session = a.id;
+    entry.addEventListener("click", () => openSession(a.id, entry));
+    li.append(entry);
+  }
+  const head = el("span", "s-head");
   head.append(dot(a.source));
-  const name = el("span", "s-name", `${a.project || "?"} · ${a.model || label(a.source)}${a.subagent ? " · " + t("sessions.sub") : ""}`);
-  tipText(name, `${label(a.source)}\n${a.project || "?"} · ${a.model || ""}${a.contextWindow ? `\n${t("context")} ${tokens(a.context)} / ${tokens(a.contextWindow)}` : ""}\n${t("click.open")}`);
+  const name = el("span", "s-name", [...new Set([a.project, a.model || label(a.source)].filter(Boolean))].join(" · ") +
+    (a.subagent ? " · " + t("sessions.sub") : ""));
+  tipText(name, `${label(a.source)}
+${a.project || "?"} · ${a.model || ""}${a.contextWindow ? `
+${t("context")} ${tokens(a.context)} / ${tokens(a.contextWindow)}` : ""}
+${t("click.open")}`);
   head.append(name, el("span", "phase " + a.phase, t("phase." + a.phase)),
     el("span", "s-rate", a.phase === "generating" ? speed(a.live || a.speed) : speed(a.speed)));
-  li.append(head);
+  entry.append(head);
   if (a.context) {
-    const ctx = el("div", "s-ctx");
+    const ctx = el("span", "s-ctx");
     const pct = a.contextWindow ? Math.min(100, (a.context / a.contextWindow) * 100) : 0;
-    const meter = el("div", "meter" + (pct >= 90 ? " bad" : pct >= 75 ? " warn" : ""));
+    const meter = el("span", "meter" + (pct >= 90 ? " bad" : pct >= 75 ? " warn" : ""));
     const fill = el("i");
     fill.style.width = (a.contextWindow ? pct : 0) + "%";
     fill.style.setProperty("--c", color(a.source));
     meter.append(fill);
     const used = a.contextWindow ? t("context.of", { used: tokens(a.context), limit: tokens(a.contextWindow) }) : tokens(a.context);
     ctx.append(el("span", "", t("context")), meter, el("span", "", used + (a.contextWindow ? ` · ${pct.toFixed(0)}%` : "")));
-    li.append(ctx);
+    entry.append(ctx);
   }
   return li;
 }
 
+let overviewSessionsKey = "";
+function renderOverviewGlance(s) {
+  $("overview-cost-link").disabled = false;
+  $("overview-cost").textContent = usd(s.today.costMicro);
+  const q = s.menuBar?.tightest;
+  $("overview-quota").textContent = q ?
+    t(q.stale ? "overview.quotaStale" : "overview.quotaLeft", { tool: label(q.source), p: q.remaining }) : "—";
+  let meta = t("overview.quotaNone");
+  if (q) {
+    const observed = q.observedMs > 0 ? t("overview.quotaObserved", { time: clock(q.observedMs, true) }) : "";
+    const name = q.kind === "credits" ? t("window.credits") : q.windowMinutes > 0 ? windowName(q) : "";
+    if (q.stale) meta = [name, observed].filter(Boolean).join(" · ");
+    else if (q.resetsAtMs > s.nowMs && name) meta = t("overview.quotaReset", { window: name, time: until(s.nowMs, q.resetsAtMs) });
+    else meta = [name, observed].filter(Boolean).join(" · ");
+  }
+  $("overview-quota-meta").textContent = meta;
+
+  const active = (a) => a.phase === "generating" || a.phase === "tools";
+  const rows = (s.agents || []).filter((a) => shown(a.source))
+    .sort((a, b) => Number(active(b)) - Number(active(a)) || b.lastMs - a.lastMs).slice(0, 3);
+  const key = JSON.stringify([LANG, NUMBERS, rows]);
+  if (overviewSessionsKey === key) return;
+  overviewSessionsKey = key;
+  const list = $("overview-sessions");
+  const focused = list.contains(document.activeElement) ? document.activeElement.dataset.session : "";
+  list.replaceChildren(...rows.map(sessionItem));
+  if (!rows.length) list.append(el("li", "muted small", t("sessions.none")));
+  if (focused) [...list.querySelectorAll("button")].find((b) => b.dataset.session === focused)?.focus({ preventScroll: true });
+}
+
 function renderOverview(s) {
+  renderOverviewGlance(s);
   const point = {};
   for (const [src, v] of Object.entries(s.liveBySource || {})) point[src] = v;
   spark.push(point);
@@ -419,12 +461,7 @@ function renderOverview(s) {
   renderSubs(s);
   renderBudget(s);
 
-  const ul = $("overview-sessions");
-  ul.classList.add("clickable");
-  ul.replaceChildren();
-  const agents = (s.agents || []).filter((a) => shown(a.source));
-  for (const a of agents.slice(0, 3)) ul.append(sessionItem(a, s.nowMs));
-  if (!agents.length) ul.append(el("li", "muted small", t("sessions.none")));
+
 }
 
 // paceLine says how a window is used against its time: on, ahead of or
@@ -469,7 +506,12 @@ async function refreshAlerts() {
     ul.replaceChildren();
     for (const a of (list || []).slice(0, 5)) {
       const li = el("li");
-      li.append(el("span", "", a.title), el("small", "", `${clock(a.atMs, true)}${a.body ? " · " + a.body : ""}`));
+      const title = a.kind === "cost-jump" ? el("button", "link", a.title) : el("span", "", a.title);
+      if (a.kind === "cost-jump") {
+        title.type = "button";
+        title.addEventListener("click", showCostAlert);
+      }
+      li.append(title, el("small", "", `${clock(a.atMs, true)}${a.body ? " · " + a.body : ""}`));
       ul.append(li);
     }
     $("alerts-card").hidden = !ul.childElementCount;
@@ -801,8 +843,11 @@ function closeConversation() {
   $("sd-conversation").textContent = t("session.conversation");
 }
 
-async function openSession(id, trigger) {
+let sessionReturnTab = "";
+
+async function openSession(id, trigger, scopedDetail) {
   if (!id) return;
+  sessionReturnTab = prefs.tab === "sessions" ? "" : prefs.tab;
   if (prefs.tab !== "sessions") showTab("sessions");
   sessionController?.abort();
   const controller = new AbortController();
@@ -823,6 +868,10 @@ async function openSession(id, trigger) {
   for (const id of ["sd-export", "sd-project"]) $(id).disabled = false;
   sessionStatus();
   closeConversation();
+  if (scopedDetail) {
+    renderSessionDetail(scopedDetail);
+    return;
+  }
   try {
     const r = await fetch("/api/session?id=" + encodeURIComponent(id), { cache: "no-store", signal: controller.signal });
     if (!r.ok) throw new Error();
@@ -841,10 +890,13 @@ function closeSession() {
   lastDetail = null;
   $("session-detail").hidden = true;
   $("session-list-view").hidden = false;
+  const returnTab = sessionReturnTab;
+  sessionReturnTab = "";
+  if (returnTab) showTab(returnTab);
   if (sessionReturnFocus?.isConnected) sessionReturnFocus.focus({ preventScroll: true });
-  else $("tab-sessions").focus();
+  else $(returnTab === "stats" ? "d-cost" : "tab-" + (returnTab || "sessions")).focus();
   sessionReturnFocus = null;
-  refreshSessions();
+  if (!returnTab) refreshSessions();
 }
 
 function renderSessionDetail(d) {
@@ -859,7 +911,7 @@ function renderSessionDetail(d) {
   $("sd-cost").textContent = usd(s.costMicro) + (s.unpriced ? "*" : "");
   $("sd-req").textContent = String(s.requests);
   $("sd-speed").textContent = speed(s.avgSpeed);
-  $("sd-from").textContent = t(d.from === "log" ? "session.from.log" : "session.from.memory") +
+  $("sd-from").textContent = t(d.from === "attribution" ? "costSessions.scoped" : d.from === "log" ? "session.from.log" : "session.from.memory") +
     (s.unpriced ? " " + t("unpriced", { n: s.unpriced }) : "");
   $("sd-conversation").hidden = !d.transcript;
   $("sd-export").hidden = !d.transcript;
@@ -994,26 +1046,227 @@ function renderRequestRows() {
 
 let focus = "";
 let lastPeriodText = "";
-let periodRequest = 0;
+let periodFetch = null;
 let statsPricing = null;
 const emptyPricingCounts = { missing: 0, backfill: 0, noPublicRate: 0 };
+const costAttribution = { open: false, error: false, dim: "project", all: false, rendered: "" };
 
 async function refreshPeriod(force) {
-  const request = ++periodRequest;
+  const q = "/api/period?p=" + encodeURIComponent(prefs.period) +
+    (focus ? "&focus=" + encodeURIComponent(focus) : "") + (costAttribution.open ? "&attribution=1" : "");
+  if (!force && periodFetch?.key === q) return;
+  periodFetch?.controller.abort();
+  const controller = new AbortController();
+  periodFetch = { key: q, controller };
   try {
-    const q = "/api/period?p=" + encodeURIComponent(prefs.period) + (focus ? "&focus=" + encodeURIComponent(focus) : "");
-    const r = await fetch(q, { cache: "no-store" });
+    const r = await fetch(q, { cache: "no-store", signal: controller.signal });
+    if (!r.ok) throw new Error(r.statusText);
     const text = await r.text();
-    if (request !== periodRequest) return;
-    if (force || text !== lastPeriodText) {
+    if (controller.signal.aborted) return;
+    if (force || text !== lastPeriodText || costAttribution.error) {
       periodView = JSON.parse(text);
       lastPeriodText = text;
+      costAttribution.error = false;
       renderStats();
       retip();
     }
     refreshStatsPricing();
-  } catch { /* the next tick tries again */ }
+    refreshICloud();
+  } catch {
+    if (!controller.signal.aborted && costAttribution.open) {
+      costAttribution.error = true;
+      renderCostAttribution();
+    }
+  } finally {
+    if (periodFetch?.controller === controller) periodFetch = null;
+  }
 }
+
+function renderCostAttribution() {
+  const state = costAttribution;
+  const v = periodView?.period === prefs.period ? periodView : null;
+  const button = $("d-cost");
+  if (v?.prev?.costMicro === 0 && v.costMicro > 0) button.textContent = t("attribution.new");
+  if (state.open && v?.prev && !button.textContent) button.textContent = t("attribution.title");
+  button.disabled = !v?.prev || !button.textContent;
+  if (button.disabled) button.removeAttribute("aria-label");
+  else button.setAttribute("aria-label", t("attribution.trigger", { value: button.textContent }));
+  if (prefs.period === "all" || (v && button.disabled)) state.open = false;
+  button.setAttribute("aria-expanded", state.open);
+  $("cost-attribution").hidden = !state.open;
+  if (!state.open) return;
+
+  const data = v?.attribution;
+  const dim = data?.toolOnly ? "source" : state.dim;
+  const rows = data?.[{ source: "bySource", model: "byModel", project: "byProject" }[dim]] || [];
+  const signature = JSON.stringify([v?.period, v?.from, v?.to, v?.prev?.from, v?.prev?.to,
+    v?.costMicro, v?.prev?.costMicro, state.error, Boolean(data), Boolean(data?.toolOnly),
+    rows, dim, state.all, LANG, CUR.code, CUR.rate]);
+  if (state.rendered === signature) return;
+  state.rendered = signature;
+
+  const currency = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code, maximumFractionDigits: 6 });
+  const signedCurrency = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code,
+    maximumFractionDigits: 6, signDisplay: "exceptZero" });
+  const amount = (n) => n * CUR.rate / 1e6;
+  const signedMoney = (n) => signedCurrency.format(amount(n));
+  const net = v?.prev ? v.costMicro - v.prev.costMicro : 0;
+  const netLabel = $("cost-attribution-delta");
+  netLabel.textContent = v?.prev ? signedMoney(net) : "";
+  netLabel.className = net ? "delta " + (net > 0 ? "up" : "down") : "";
+  const range = (p) => p.from === p.to ? p.from : p.from + " – " + p.to;
+  $("cost-attribution-range").textContent = v?.prev ?
+    t("attribution.ranges", { after: range(v), before: range(v.prev) }) : "";
+  for (const b of $("cost-attribution-dim").querySelectorAll("button")) {
+    b.disabled = !data || (data.toolOnly && b.dataset.v !== "source");
+    b.setAttribute("aria-checked", b.dataset.v === dim);
+  }
+
+  const message = state.error ? "attribution.failed" : !data ? "attribution.loading" :
+    data.toolOnly ? "attribution.toolOnly" : !rows.length ? "attribution.empty" : "";
+  const status = $("cost-attribution-status");
+  if (status.textContent !== (message ? t(message) : "")) status.textContent = message ? t(message) : "";
+  status.hidden = !message;
+
+  const list = $("cost-attribution-rows");
+  const opened = new Set([...list.querySelectorAll("details[open]")].map((node) => node.dataset.key));
+  const active = list.contains(document.activeElement) ? document.activeElement.closest("details")?.dataset.key : null;
+  const content = document.createDocumentFragment();
+  let clipped = false;
+  for (const [key, matches] of [
+    ["attribution.increases", rows.filter((row) => row.deltaMicro > 0)],
+    ["attribution.decreases", rows.filter((row) => row.deltaMicro < 0)],
+  ]) {
+    if (!matches.length) continue;
+    clipped ||= matches.length > 5;
+    content.append(el("h3", "", t(key)));
+    for (const row of state.all ? matches : matches.slice(0, 5)) {
+      const item = costDriver(row, dim, (n) => currency.format(amount(n)), signedMoney);
+      item.open = opened.has(item.dataset.key);
+      content.append(item);
+    }
+  }
+  list.replaceChildren(content);
+  if (active) {
+    [...list.querySelectorAll("details")].find((item) => item.dataset.key === active)
+      ?.querySelector("summary").focus({ preventScroll: true });
+  }
+  const more = $("cost-attribution-more");
+  more.hidden = !clipped;
+  more.textContent = state.all ? t("table.less") : t("table.more", { n: rows.length });
+}
+
+function costDriver(row, dim, money, signedMoney) {
+  const item = el("details", "cost-driver");
+  item.dataset.key = JSON.stringify([dim, row.name, row.source]);
+  const summary = el("summary");
+  const line = el("span", "cost-driver-line");
+  const name = el("span", "cost-driver-name", dim === "source" ? label(row.source) : row.name || "—");
+  if (dim !== "source") name.append(el("small", "", label(row.source)));
+  line.append(name, el("strong", "cost-driver-value delta " + (row.deltaMicro > 0 ? "up" : "down"),
+    signedMoney(row.deltaMicro)));
+  summary.append(line);
+
+  const table = el("table", "cost-driver-metrics");
+  const head = table.createTHead().insertRow();
+  for (const heading of ["", "attribution.before", "attribution.after", "attribution.change"]) {
+    const cell = el("th", "", heading ? t(heading) : "");
+    cell.scope = "col";
+    head.append(cell);
+  }
+  const number = new Intl.NumberFormat(LANG);
+  const signed = new Intl.NumberFormat(LANG, { signDisplay: "exceptZero", maximumFractionDigits: 1 });
+  const percent = new Intl.NumberFormat(LANG, { style: "percent", maximumFractionDigits: 1 });
+  const before = row.before, after = row.after;
+  const cache = (value) => value == null ? "—" : percent.format(value / 100);
+  const cacheDiff = before.cacheHit == null || after.cacheHit == null ? "—" :
+    t("attribution.points", { n: signed.format(after.cacheHit - before.cacheHit) });
+  const body = table.createTBody();
+  for (const [metric, previous, current, change] of [
+    ["stats.cost", money(before.costMicro), money(after.costMicro), signedMoney(row.deltaMicro)],
+    ["stats.requests", number.format(before.requests), number.format(after.requests), signed.format(after.requests - before.requests)],
+    ["stats.tokens", number.format(before.tokens), number.format(after.tokens), signed.format(after.tokens - before.tokens)],
+    ["cacheHit", cache(before.cacheHit), cache(after.cacheHit), cacheDiff],
+  ]) {
+    const tr = body.insertRow();
+    const cell = el("th", "", t(metric));
+    cell.scope = "row";
+    tr.append(cell, el("td", "", previous), el("td", "", current), el("td", "", change));
+  }
+  item.append(summary, table);
+  const sessions = el("div", "row price-review-controls");
+  for (const [before, cost] of [[false, row.after.costMicro], [true, row.before.costMicro]]) {
+    if (cost <= 0) continue;
+    const button = el("button", "link small-link", t(before ? "costSessions.before" : "costSessions.after"));
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.addEventListener("click", () => showCostSessions(row, dim, before, button));
+    sessions.append(button);
+  }
+  item.append(sessions);
+  return item;
+}
+
+function showCostAlert() {
+  prefs.period = "day";
+  focus = "";
+  costAttribution.open = true;
+  costAttribution.error = costAttribution.all = false;
+  for (const b of $("period").querySelectorAll("button")) b.setAttribute("aria-checked", b.dataset.v === "day");
+  renderCostAttribution();
+  showTab("stats");
+  $("cost-attribution-title").focus();
+}
+
+function openCostAlertLink() {
+  if (location.hash !== "#cost-jump") return;
+  history.replaceState(null, "", location.pathname + location.search);
+  showCostAlert();
+}
+
+let costSessionsRequest;
+async function showCostSessions(row, dimension, before, trigger) {
+  const dialog = $("cost-sessions");
+  const list = $("cost-sessions-list");
+  const status = $("cost-sessions-status");
+  const period = prefs.period;
+  const v = before ? periodView?.prev : periodView;
+  const name = dimension === "source" ? label(row.source) : row.name;
+  $("cost-sessions-context").textContent = v ? name + " · " + (v.from === v.to ? v.from : v.from + " – " + v.to) : name;
+  list.replaceChildren();
+  status.textContent = t("costSessions.loading");
+  hideTip();
+  if (!dialog.open) dialog.showModal();
+  costSessionsRequest?.abort();
+  const request = new AbortController();
+  costSessionsRequest = request;
+  try {
+    const details = await post("/api/sessions/cost", { period, dimension, name: row.name, source: row.source, before }, request.signal);
+    if (costSessionsRequest !== request || request.signal.aborted) return;
+    status.textContent = t(details.length ? "costSessions.note" : "costSessions.empty");
+    for (const detail of details) {
+      const s = detail.session;
+      const li = el("li");
+      const button = el("button", "session-row");
+      button.type = "button";
+      const head = el("span", "row between");
+      head.append(el("span", "", [s.project, s.model].filter(Boolean).join(" · ") || s.label),
+        el("strong", "", usd(s.costMicro)));
+      button.append(head, el("small", "muted", clock(s.lastMs, true) + " · " + s.requests.toLocaleString() + " " + t("requests")));
+      button.addEventListener("click", () => {
+        dialog.close();
+        openSession(s.agent, trigger, detail);
+      });
+      li.append(button);
+      list.append(li);
+    }
+  } catch {
+    if (costSessionsRequest === request && !request.signal.aborted) status.textContent = t("costSessions.failed");
+  }
+}
+$("cost-sessions").addEventListener("close", ({ currentTarget }) => {
+  if (!currentTarget.open) costSessionsRequest?.abort();
+});
 
 function renderStatsPricing() {
   const counts = statsPricing?.counts;
@@ -1253,6 +1506,7 @@ function renderStats() {
   const pr = (val) => (pv ? `${vs}\n` + t("prev.range", { from: pv.from, to: pv.to, v: val }) : "");
   delta("d-tokens", v.input + v.output, pv ? pv.input + pv.output : null, true, pr(pv ? tokens(pv.input + pv.output) : ""));
   delta("d-cost", v.costMicro, pv ? pv.costMicro : null, false, pr(pv ? usd(pv.costMicro) : ""));
+  renderCostAttribution();
   delta("d-req", v.requests, pv ? pv.requests : null, true, pr(pv ? pv.requests.toLocaleString() : ""));
   delta("d-avg", v.avgSpeed, pvAvg, true, pr(speed(pvAvg)));
   const sub = [];
@@ -1469,22 +1723,51 @@ function renderActivity() {
 
 // --- settings -----------------------------------------------------------------
 
-async function refreshSettings() {
+async function refreshSettings(apply = false) {
   try {
     const r = await fetch("/api/settings", { cache: "no-store" });
     settingsView = await r.json();
-    renderSettings();
+    if (apply === true) applySettingsView();
+    else renderSettings();
   } catch { /* the next open tries again */ }
+}
+
+let menuBarOptionsKey = "";
+function renderMenuBarPreview() {
+  if (!settingsView) return;
+  const mode = $("set-menubar").value;
+  const select = $("set-menubar-source");
+  const selected = (desired || settingsView.settings).menuQuotaSource || "";
+  const status = snap?.menuBar;
+  const quotaTools = new Set(["codex", "claude-code", "cursor", "grok", ...Object.keys(status?.quotaBySource || {}), selected]);
+  const choices = (settingsView.sources || []).filter((item) => quotaTools.has(item.id) && (item.enabled || item.id === selected))
+    .map((item) => [item.id, item.label]);
+  if (selected && !choices.some(([id]) => id === selected)) choices.push([selected, selected]);
+  choices.sort((a, b) => a[1].localeCompare(b[1]));
+  const key = JSON.stringify([LANG, choices]);
+  if (menuBarOptionsKey !== key) {
+    menuBarOptionsKey = key;
+    select.replaceChildren(new Option(t("menubar.autoQuota"), ""), ...choices.map(([id, name]) => new Option(name, id)));
+  }
+  select.value = selected;
+  $("menubar-source-field").hidden = mode !== "quota";
+  const preview = $("menubar-preview");
+  const text = mode === "quota" && selected ? status?.quotaBySource?.[selected] ?? status?.quotaFallback : status?.labels?.[mode];
+  const value = text ?? (mode === "icon" ? "" : t("menubar.noPreview"));
+  if (preview.value !== value) preview.value = value;
+  preview.hidden = !value;
 }
 
 function renderSettings() {
   const sv = settingsView;
   if (!sv) return;
   $("set-language").value = sv.settings.language;
-  $("set-menubar").value = sv.settings.menuBar;
+  $("set-menubar").value = (desired || sv.settings).menuBar;
+  renderMenuBarPreview();
   $("set-theme").value = sv.settings.theme;
   $("set-numbers").value = sv.settings.numbers || "metric";
   renderSettingsExtras(sv);
+  renderICloud();
   $("set-datadir").textContent = sv.dataDir;
   const cq = $("set-claude-quota");
   cq.checked = !!sv.settings.claudeQuota;
@@ -1589,6 +1872,12 @@ function renderSettings() {
       changeSetting({ hidden: [...cur] });
     });
     tools.append(eye);
+    const details = el("button", "link small-link", t("sourceDiag.open"));
+    details.type = "button";
+    details.setAttribute("aria-label", t("sourceDiag.title", { tool: s.label }));
+    details.setAttribute("aria-haspopup", "dialog");
+    details.addEventListener("click", () => openSourceDiagnostics(s));
+    tools.append(details);
     li.append(meta, tools, sw);
     ul.append(li);
   });
@@ -1663,6 +1952,11 @@ function renderSettingsExtras(sv) {
   $("set-alert-pace").checked = !!al.pace;
   $("set-alert-budget").checked = !!al.budget;
   $("set-alert-peak").checked = !!al.peak;
+  $("set-alert-cost-jump").checked = !!al.costJump;
+  $("cost-jump-thresholds").hidden = !al.costJump;
+  for (const [id, value] of [["set-alert-cost-percent", al.costJumpPercent], ["set-alert-cost-usd", al.costJumpUSD]]) {
+    if (document.activeElement !== $(id)) $(id).value = value ?? "";
+  }
 
   const cur = $("set-currency");
   if (!cur.options.length) {
@@ -1822,21 +2116,25 @@ function renderPrices() {
   }
 }
 
+function applySettingsView() {
+  setLang(settingsView.settings.language);
+  applyTheme(settingsView.settings.theme);
+  NUMBERS = settingsView.settings.numbers || "metric";
+  setCurrency(settingsView);
+  applyI18n();
+  renderSettings();
+  if (snap) render(snap);
+  renderStats();
+  renderActivity();
+  if (openSessionId && lastDetail) renderSessionDetail(lastDetail);
+}
+
 async function saveSettings(next) {
   try {
     const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
     if (!r.ok) throw new Error(await r.text());
     settingsView = await r.json();
-    setLang(settingsView.settings.language);
-    applyTheme(settingsView.settings.theme);
-    NUMBERS = settingsView.settings.numbers || "metric";
-    setCurrency(settingsView);
-    applyI18n();
-    renderSettings();
-    if (snap) render(snap);
-    renderStats();
-    renderActivity();
-    if (openSessionId && lastDetail) renderSessionDetail(lastDetail);
+    applySettingsView();
     $("saved").textContent = t("settings.saved");
     setTimeout(() => ($("saved").textContent = ""), 1500);
   } catch (e) {
@@ -1852,8 +2150,14 @@ $("set-alert-quota").addEventListener("change", (e) => {
   const q = e.target.value.split(/[,，\s]+/).map(Number).filter((x) => x > 0 && x <= 100);
   patchNested("alerts", { quota: q });
 });
-for (const [id, key] of [["set-alert-pace", "pace"], ["set-alert-budget", "budget"], ["set-alert-peak", "peak"]]) {
+for (const [id, key] of [["set-alert-pace", "pace"], ["set-alert-budget", "budget"], ["set-alert-peak", "peak"], ["set-alert-cost-jump", "costJump"]]) {
   $(id).addEventListener("change", (e) => patchNested("alerts", { [key]: e.target.checked }));
+}
+for (const [id, key] of [["set-alert-cost-percent", "costJumpPercent"], ["set-alert-cost-usd", "costJumpUSD"]]) {
+  $(id).addEventListener("change", ({ target }) => {
+    if (target.validity.valid && target.valueAsNumber > 0) patchNested("alerts", { [key]: target.valueAsNumber });
+    else target.value = curSettings().alerts[key];
+  });
 }
 $("set-currency").addEventListener("change", (e) => {
   const code = e.target.value;
@@ -1912,37 +2216,149 @@ $("set-status-auto").addEventListener("change", async (e) => {
   await saving;
   refreshStatus();
 });
+const sourceDialog = $("source-diagnostics");
+let diagnosticsSource = null;
+let diagnosticsUsage = null;
+let diagnosticsRequest = null;
+
+function openSourceDiagnostics(source) {
+  diagnosticsSource = source;
+  diagnosticsUsage = null;
+  $("source-diagnostics-title").textContent = t("sourceDiag.title", { tool: source.label });
+  $("source-diagnostics-status").hidden = false;
+  $("source-diagnostics-status").textContent = t("sourceDiag.loading");
+  $("source-diagnostics-result").hidden = true;
+  sourceDialog.showModal();
+  refreshSourceDiagnostics();
+}
+
+async function refreshSourceDiagnostics() {
+  if (!sourceDialog.open || !diagnosticsSource || diagnosticsRequest) return;
+  const source = diagnosticsSource;
+  const controller = new AbortController();
+  diagnosticsRequest = controller;
+  const status = $("source-diagnostics-status");
+  try {
+    const response = await fetch("/api/sources/" + encodeURIComponent(source.id) + "/diagnostics", {
+      cache: "no-store", signal: controller.signal,
+    });
+    if (!response.ok) throw new Error("collection status unavailable");
+    const data = await response.json();
+    if (controller.signal.aborted) return;
+    diagnosticsUsage = data;
+    const paths = $("source-diagnostics-paths");
+    paths.replaceChildren(...(data.paths || []).map((path) => el("code", "mono", path)));
+    if (!paths.hasChildNodes()) paths.textContent = t(source.online ? "sourceDiag.online" : "sourceDiag.noPath");
+    $("source-diagnostics-success").textContent = data.successMs ?
+      new Date(data.successMs).toLocaleString(LANG) : t("sourceDiag.noSuccess");
+    $("source-diagnostics-requests").textContent = t("priceReview.diagnosisSummary", { n: data.requests.toLocaleString(LANG) });
+    const failure = $("source-diagnostics-failure");
+    failure.textContent = t(!data.enabled ? "sourceDiag.off" : data.failure ? "sourceDiag.reason." + data.failure :
+      !data.detected && !data.successMs ? "sourceDiag.missingSource" : data.successMs ? "sourceDiag.ok" : "sourceDiag.waiting");
+    if (data.enabled && data.failurePath) failure.append(el("code", "mono", data.failurePath));
+    const prices = $("source-diagnostics-prices");
+    prices.hidden = !data.ready || !data.missing;
+    prices.textContent = t("priceReview.group.missing", { n: data.missing.toLocaleString(LANG) });
+    status.textContent = data.ready ? "" : t("sourceDiag.loading");
+    status.hidden = data.ready;
+    $("source-diagnostics-result").hidden = false;
+  } catch {
+    if (!controller.signal.aborted) {
+      status.hidden = false;
+      status.textContent = t("sourceDiag.error");
+    }
+  } finally {
+    if (diagnosticsRequest === controller) diagnosticsRequest = null;
+  }
+}
+
+$("source-diagnostics-prices").addEventListener("click", () => {
+  if (!diagnosticsUsage?.missing || !diagnosticsSource || !snap?.ready || priceSyncing || priceBinding || historyRepricing) return;
+  const { date } = diagnosticsUsage;
+  const source = diagnosticsSource.id;
+  sourceDialog.close();
+  openPriceReview({ from: date, through: date }, source);
+});
+sourceDialog.addEventListener("close", () => {
+  diagnosticsRequest?.abort();
+  diagnosticsRequest = null;
+  diagnosticsSource = null;
+  diagnosticsUsage = null;
+});
+
 let priceSyncing = false;
 let historyRepricing = false;
 let pricePreviewController = null;
 let priceReview = null;
 let priceDiagnosis = null;
+let priceReviewSource = "";
+let priceRefreshPending = false;
+let priceBinding = false;
+let bindingIssue = null;
 function renderPriceActions() {
   const reviewing = pricePreviewController !== null;
-  const unavailable = priceSyncing || historyRepricing || !snap?.ready;
-  $("price-sync-now").disabled = priceSyncing || historyRepricing;
+  const unavailable = priceSyncing || priceBinding || historyRepricing || !snap?.ready;
+  const changing = priceSyncing || priceBinding || historyRepricing;
+  $("price-sync-now").disabled = changing;
+  $("price-review-sync").disabled = changing || reviewing;
   $("price-reprice").disabled = unavailable;
-  $("price-reprice-months").disabled = reviewing || historyRepricing;
+  $("price-reprice-months").disabled = reviewing || changing;
   $("price-review-preview").disabled = reviewing || unavailable;
   $("price-review-confirm").disabled = reviewing || unavailable || !priceReview?.id;
-  $("price-review-close").disabled = historyRepricing;
+  $("price-review-close").disabled = priceBinding || historyRepricing;
+  $("price-bind-target").disabled = reviewing || changing;
+  $("price-bind-cancel").disabled = priceBinding;
+  $("price-bind-save").disabled = unavailable || !$("price-bind-target").value;
+  for (const button of document.querySelectorAll(".price-bind-entry")) {
+    button.disabled = reviewing || unavailable;
+  }
 }
 $("set-price-sync").addEventListener("change", (e) => changeSetting({ priceSync: e.target.checked }));
-$("price-sync-now").addEventListener("click", async () => {
+$("price-sync-now").addEventListener("click", () => syncPrices(false));
+$("price-review-sync").addEventListener("click", () => syncPrices(true));
+
+function priceCatalog(version, updated) {
+  $("price-review-catalog").textContent = version ?
+    t("priceReview.catalog", { v: version, d: updated || "—" }) : "—";
+}
+
+function markPricesChanged() {
+  if (snap) snap.ready = false;
+  statsPricing = null;
+  priceReview = null;
+  resetPriceBinding();
+  if (priceDialog.open) {
+    priceRefreshPending = true;
+    $("price-review-result").hidden = true;
+    priceStatus.textContent = t("priceReview.reading");
+  }
+}
+
+async function syncPrices(inDialog) {
+  if (priceSyncing || priceBinding || historyRepricing || (inDialog && pricePreviewController)) return;
   priceSyncing = true;
   renderPriceActions();
-  $("price-sync-status").textContent = t("priceSync.checking");
+  const status = $(inDialog ? "price-review-catalog-status" : "price-sync-status");
+  status.hidden = false;
+  status.textContent = t("priceSync.checking");
   try {
-    const r = await post("/api/prices/sync");
-    settingsView = { ...settingsView, ...r };
-    if (r.changed && snap) snap.ready = false;
-    renderPriceSync(settingsView, r.syncError ? t("priceSync.failed") : r.changed ? t("priceSync.updated") : t("priceSync.upToDate"));
+    const result = await post("/api/prices/sync");
+    settingsView = { ...settingsView, ...result };
+    const note = result.syncError ? t("priceSync.failed") : result.changed ? t("priceSync.updated") : t("priceSync.upToDate");
+    renderPriceSync(settingsView, note);
+    if (inDialog) {
+      status.textContent = result.syncError ? `${note} · ${result.syncError}` : note;
+      priceCatalog(result.priceTable.version, result.priceTable.updated);
+    }
+    if (result.changed) markPricesChanged();
   } catch (err) {
-    $("price-sync-status").textContent = String(err).replace(/^Error: /, "");
+    status.textContent = err.message.trim();
+  } finally {
+    priceSyncing = false;
+    renderPriceActions();
   }
-  priceSyncing = false;
-  renderPriceActions();
-});
+}
+
 const priceDialog = $("price-review");
 const priceStatus = $("price-review-status");
 
@@ -1953,6 +2369,7 @@ function reviewItem(title, meta, reason) {
 }
 
 function showPriceReview(review) {
+  priceCatalog(review.pricesVersion, review.pricesUpdated);
   $("price-review-dates").textContent = `${review.from} – ${review.through}`;
   const money = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code, maximumFractionDigits: 6 });
   const format = (micro) => money.format(micro * CUR.rate / 1e6);
@@ -1962,7 +2379,7 @@ function showPriceReview(review) {
   $("price-review-delta").textContent = (diff > 0 ? "+" : "") + format(diff);
   $("price-review-summary").textContent = t("priceReview.summary", review);
 
-  const unpriced = review.unpriced || [];
+  const unpriced = (review.unpriced || []).filter((issue) => !priceReviewSource || priceReviewSource === issue.source);
   const span = review.diagnosis;
   $("price-review-diagnosis-dates").textContent = span.from === span.through ? span.from : `${span.from} – ${span.through}`;
   const total = unpriced.reduce((sum, issue) => sum + issue.count, 0);
@@ -1982,11 +2399,20 @@ function showPriceReview(review) {
     $(`price-review-${id}-title`).textContent = t(`priceReview.group.${id}`, { n: count.toLocaleString(LANG) });
     $(`price-review-${id}-list`).replaceChildren(...issues.map((issue) => {
       const autoReview = issue.reason === "no_public_rate" && issue.model === "codex-auto-review";
-      return reviewItem(
-        `${issue.model} · ${label(issue.source)}`,
+      const item = reviewItem(
+        label(issue.source),
         t("priceReview.issueMeta", issue),
         autoReview ? t("priceReview.codexAutoReview") : issue.detail || t("priceReview.reason." + issue.reason),
       );
+      item.insertBefore(el("p", "mono", issue.reason === "missing_model" || issue.model === "unknown" ? t("priceReview.noModel") :
+        t("priceReview.rawModel", { id: issue.model })), item.lastChild);
+      if (issue.canBind) {
+        const bind = el("button", "link small-link price-bind-entry", t("priceBind.open"));
+        bind.type = "button";
+        bind.addEventListener("click", () => openPriceBinding(issue));
+        item.append(bind);
+      }
+      return item;
     }));
   }
   const skips = review.skips || [];
@@ -1999,10 +2425,63 @@ function showPriceReview(review) {
   $("price-review-result").hidden = false;
 }
 
+function resetPriceBinding() {
+  bindingIssue = null;
+  $("price-bind").hidden = true;
+  $("price-bind-target").replaceChildren();
+}
+
+async function openPriceBinding(issue) {
+  bindingIssue = issue;
+  $("price-bind-model").textContent = `${label(issue.source)} · ${t("priceReview.rawModel", { id: issue.model })}`;
+  const target = $("price-bind-target");
+  const status = $("price-bind-status");
+  target.replaceChildren(new Option(t("priceBind.choose"), ""));
+  $("price-bind").hidden = false;
+  status.textContent = t("priceBind.loading");
+  renderPriceActions();
+  try {
+    const response = await fetch("/api/prices/models", { cache: "no-store" });
+    if (!response.ok) throw new Error(t("sourceDiag.error"));
+    const models = await response.json();
+    if (bindingIssue !== issue) return;
+    for (const model of models) target.add(new Option(model, model));
+    status.textContent = "";
+    target.focus();
+  } catch (err) {
+    if (bindingIssue === issue) status.textContent = t("priceBind.failed", { error: err.message });
+  }
+}
+
+$("price-bind-target").addEventListener("change", renderPriceActions);
+$("price-bind-cancel").addEventListener("click", resetPriceBinding);
+$("price-bind").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const target = $("price-bind-target").value;
+  if (!bindingIssue || !target || priceSyncing || priceBinding || historyRepricing || pricePreviewController || !snap?.ready) return;
+  priceBinding = true;
+  renderPriceActions();
+  const { source, model } = bindingIssue;
+  try {
+    const bindings = await post("/api/prices/bind", { source, model, target });
+    if (priceDoc) priceDoc.bindings = bindings;
+    const status = $("price-review-catalog-status");
+    status.textContent = t("priceBind.saved");
+    status.hidden = false;
+    markPricesChanged();
+  } catch (err) {
+    $("price-bind-status").textContent = t("priceBind.failed", { error: err.message.trim() });
+  } finally {
+    priceBinding = false;
+    renderPriceActions();
+  }
+});
+
 async function loadPriceReview() {
-  if (pricePreviewController || historyRepricing || priceSyncing || !snap?.ready) return;
+  if (pricePreviewController || historyRepricing || priceSyncing || priceBinding || !snap?.ready) return;
   const controller = new AbortController();
   pricePreviewController = controller;
+  resetPriceBinding();
   priceReview = null;
   $("price-review-backup").hidden = true;
   $("price-review-backup").open = false;
@@ -2027,19 +2506,29 @@ async function loadPriceReview() {
   }
 }
 
+function openPriceReview(diagnosis, source = "") {
+  if (priceDialog.open || priceSyncing || priceBinding || historyRepricing || !snap?.ready) return;
+  priceDiagnosis = diagnosis;
+  priceReviewSource = source;
+  $("price-review-title").textContent = source ? `${t("priceReview.title")} · ${label(source)}` : t("priceReview.title");
+  $("price-review-catalog-status").hidden = true;
+  priceCatalog(snap.pricesVersion, snap.pricesUpdated);
+  $("price-review-result").prepend($(priceDiagnosis ? "price-review-diagnosis" : "price-review-cost-section"));
+  priceDialog.showModal();
+  loadPriceReview();
+}
+
 for (const id of ["unpriced", "stats-unpriced", "price-reprice"]) {
   $(id).addEventListener("click", () => {
-    if (priceDialog.open || priceSyncing || historyRepricing || !snap?.ready) return;
-    priceDiagnosis = id === "stats-unpriced" ? { from: periodView.from, through: periodView.to } :
+    const diagnosis = id === "stats-unpriced" ? { from: periodView.from, through: periodView.to } :
       id === "unpriced" ? { from: snap.today.date, through: snap.today.date } : null;
-    $("price-review-result").prepend($(priceDiagnosis ? "price-review-diagnosis" : "price-review-cost-section"));
-    priceDialog.showModal();
-    loadPriceReview();
+    openPriceReview(diagnosis);
   });
 }
 $("price-review-preview").addEventListener("click", loadPriceReview);
 $("price-reprice-months").addEventListener("change", () => {
   priceReview = null;
+  resetPriceBinding();
   $("price-review-result").hidden = true;
   $("price-review-backup").hidden = true;
   $("price-review-backup").open = false;
@@ -2048,13 +2537,16 @@ $("price-reprice-months").addEventListener("change", () => {
   refreshStatsPricing();
 });
 priceDialog.addEventListener("cancel", (event) => {
-  if (historyRepricing) event.preventDefault();
+  if (historyRepricing || priceBinding) event.preventDefault();
 });
 priceDialog.addEventListener("close", () => {
   pricePreviewController?.abort();
   pricePreviewController = null;
   priceReview = null;
   priceDiagnosis = null;
+  priceReviewSource = "";
+  priceRefreshPending = false;
+  resetPriceBinding();
   renderPriceActions();
 });
 $("price-review-confirm").addEventListener("click", async () => {
@@ -2092,6 +2584,244 @@ $("set-archive-time").addEventListener("change", (e) => {
   }
   patchNested("archive", { time: e.target.value });
 });
+let icloudData = null;
+let icloudPending = null;
+let icloudRendered = "";
+let icloudProblem = "";
+let icloudQueued = false;
+
+function icloudEnabled() {
+  return !!(settingsView?.iCloudSupported && curSettings().iCloudSync);
+}
+
+function icloudRange() {
+  if (prefs.tab === "settings") return "from=" + encodeURIComponent(snap?.today?.date || "");
+  if (prefs.tab !== "stats" || periodView?.period !== prefs.period) return null;
+  const from = prefs.period === "all" ? "" : periodView.from;
+  return new URLSearchParams({ from, to: periodView.to }).toString();
+}
+
+function icloudStatus(data) {
+  const parts = [];
+  if (icloudQueued) parts.push(t("icloud.queued"));
+  if (icloudProblem || data?.problem) parts.push(t("icloud." + (icloudProblem || data.problem)));
+  if (data?.lastOKMs) parts.push(t("icloud.checked", { time: clock(data.lastOKMs, true) }));
+  return parts.join(" · ") || t("icloud.waiting");
+}
+
+function icloudRow(name, totals, updatedMs) {
+  const row = el("tr");
+  const label = el("th", "", name);
+  label.scope = "row";
+  if (updatedMs && updatedMs > 0) {
+    label.append(el("br"), el("small", "muted", t("icloud.updated", { time: clock(updatedMs, true) })));
+  }
+  row.append(label, el("td", "", totals.requests.toLocaleString(LANG)),
+    el("td", "", tokens(totals.input + totals.output)), el("td", "", usd(totals.costMicro)));
+  return row;
+}
+
+function renderICloud() {
+  const supported = !!settingsView?.iCloudSupported;
+  const enabled = icloudEnabled();
+  const toggle = $("set-icloud");
+  toggle.disabled = !supported;
+  toggle.checked = enabled;
+  $("icloud-note").textContent = settingsView ? t(supported ? "icloud.note" : "icloud.unsupported") : "";
+  $("icloud-controls").hidden = !enabled;
+  $("icloud-stats").hidden = !enabled;
+
+  const data = icloudData?.query === icloudRange() ? icloudData.view : null;
+  const status = icloudStatus(data);
+  const settingsStatus = $("icloud-status");
+  if (settingsStatus.textContent !== status) settingsStatus.textContent = status;
+  $("icloud-stats-status").textContent = status;
+  if (!enabled || prefs.tab !== "stats") return;
+
+  const key = JSON.stringify([data?.devices, data?.totals, LANG, NUMBERS, CUR.code, CUR.rate]);
+  if (key === icloudRendered) return;
+  icloudRendered = key;
+  const rows = (data?.devices || []).map((device) => {
+    const name = device.local ? t("icloud.localDevice") : t("icloud.peer", { id: device.id.slice(0, 8) });
+    return icloudRow(name, device, device.updatedMs);
+  });
+  $("icloud-device-rows").replaceChildren(...rows);
+  $("icloud-device-total").replaceChildren(...(rows.length ? [icloudRow(t("icloud.total"), data.totals)] : []));
+  $("icloud-device-rows").closest("table").hidden = !rows.length;
+}
+
+async function refreshICloud() {
+  const query = icloudEnabled() ? icloudRange() : null;
+  if (icloudPending && icloudPending.query !== query) icloudPending.controller.abort();
+  if (query === null || icloudPending?.query === query) {
+    if (!icloudEnabled()) {
+      icloudData = null;
+      icloudProblem = "";
+      icloudQueued = false;
+    }
+    renderICloud();
+    return;
+  }
+
+  const request = { query, controller: new AbortController() };
+  icloudPending = request;
+  try {
+    const r = await fetch("/api/icloud/usage?" + query, { cache: "no-store", signal: request.controller.signal });
+    if (!r.ok) throw new Error();
+    const view = await r.json();
+    if (request.controller.signal.aborted || !icloudEnabled()) return;
+    icloudData = { query, view };
+    icloudProblem = "";
+    icloudQueued = false;
+  } catch {
+    if (!request.controller.signal.aborted) icloudProblem = "network";
+  } finally {
+    if (icloudPending === request) {
+      icloudPending = null;
+      renderICloud();
+    }
+  }
+}
+
+$("set-icloud").addEventListener("change", (e) => {
+  changeSetting({ iCloudSync: e.target.checked });
+  renderICloud();
+  saving.then(refreshICloud);
+});
+$("icloud-sync-now").addEventListener("click", async ({ currentTarget: button }) => {
+  button.disabled = true;
+  try {
+    await saving;
+    await post("/api/icloud/sync");
+    icloudQueued = true;
+    icloudProblem = "";
+  } catch {
+    icloudProblem = "network";
+  } finally {
+    button.disabled = false;
+    renderICloud();
+  }
+});
+
+let archiveReview = null;
+let archiveReading;
+let archiveBusy = false;
+let archiveVisibleRows = 20;
+
+function archiveErrorMessage(status) {
+  return t(status === 409 ? "backup.stale" : status === 400 || status === 413 ? "backup.invalid" : "backup.failed");
+}
+
+function showArchiveReview() {
+  const review = archiveReview;
+  $("archive-review-data").hidden = !review;
+  $("archive-review-confirm").disabled = archiveBusy || !review?.hasAdd;
+  $("archive-review-settings").hidden = !review?.preferences;
+  $("archive-review-settings").disabled = archiveBusy;
+  $("archive-review-settings-note").hidden = !review?.preferences;
+  if (!review) return;
+  const entries = review.entries;
+  const counts = { add: 0, duplicate: 0, conflict: 0, open: 0 };
+  for (const r of entries) counts[r.status] += r.requests;
+  $("archive-review-range").textContent = entries.length ? t("backup.range", {
+    from: entries[0].date, to: entries[entries.length - 1].date,
+  }) : t("backup.noHistory");
+  $("archive-review-counts").textContent = t("backup.counts",
+    Object.fromEntries(Object.entries(counts).map(([k, n]) => [k, n.toLocaleString()])));
+  $("archive-review-details").hidden = !entries.length;
+  $("archive-review-rows").replaceChildren(...entries.slice(0, archiveVisibleRows).map((r) => el("li", "", t("backup.row", {
+    date: r.date, tool: label(r.source), requests: r.requests.toLocaleString(), status: t("backup." + r.status),
+  }))));
+  $("archive-review-more").hidden = archiveVisibleRows >= entries.length;
+  $("archive-review-more").textContent = t("table.more", { n: entries.length });
+}
+
+$("archive-export").addEventListener("click", async ({ currentTarget: button }) => {
+  button.disabled = true;
+  const status = $("archive-transfer-status");
+  status.textContent = "";
+  try {
+    await saving;
+    const result = await post("/api/archive/export");
+    status.textContent = t("export.saved", { p: result.path });
+  } catch (e) {
+    status.textContent = archiveErrorMessage(e.status);
+  } finally {
+    button.disabled = false;
+  }
+});
+$("archive-import").addEventListener("click", () => $("archive-file").click());
+$("archive-file").addEventListener("change", async ({ target }) => {
+  const file = target.files[0];
+  target.value = "";
+  if (!file) return;
+  archiveReading?.abort();
+  const reading = new AbortController();
+  archiveReading = reading;
+  archiveReview = null;
+  archiveVisibleRows = 20;
+  const status = $("archive-review-status");
+  status.textContent = t("backup.reading");
+  $("archive-review-details").open = false;
+  showArchiveReview();
+  const dialog = $("archive-review");
+  if (!dialog.open) dialog.showModal();
+  try {
+    await saving;
+    const r = await fetch("/api/archive/preview", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: reading.signal, body: file,
+    });
+    if (!r.ok) {
+      status.textContent = archiveErrorMessage(r.status);
+      return;
+    }
+    const data = await r.json();
+    if (reading.signal.aborted) return;
+    archiveReview = { ...data, hasAdd: data.entries.some((r) => r.status === "add") };
+    status.textContent = "";
+    showArchiveReview();
+  } catch {
+    if (!reading.signal.aborted) status.textContent = t("backup.invalid");
+  }
+});
+$("archive-review").addEventListener("close", ({ currentTarget }) => {
+  if (!currentTarget.open) archiveReading?.abort();
+});
+$("archive-review-more").addEventListener("click", () => {
+  archiveVisibleRows += 20;
+  showArchiveReview();
+});
+
+async function applyArchive(preferences) {
+  if (!archiveReview || archiveBusy) return;
+  const review = archiveReview;
+  archiveBusy = true;
+  showArchiveReview();
+  const status = $("archive-review-status");
+  try {
+    const result = await post("/api/archive/" + (preferences ? "preferences" : "restore"), { id: review.id });
+    if (preferences) {
+      review.preferences = false;
+      desired = null;
+      await refreshSettings(true);
+    } else {
+      review.hasAdd = false;
+      lastPeriodText = "";
+    }
+    const message = t(preferences ? "backup.settingsApplied" : "backup.applied");
+    status.textContent = result?.backup ? message + " " + t("export.saved", { p: result.backup }) : message;
+    $("archive-transfer-status").textContent = message;
+  } catch (e) {
+    status.textContent = archiveErrorMessage(e.status);
+    if (e.status === 409) archiveReview = null;
+  } finally {
+    archiveBusy = false;
+    showArchiveReview();
+  }
+}
+$("archive-review-confirm").addEventListener("click", () => applyArchive(false));
+$("archive-review-settings").addEventListener("click", () => applyArchive(true));
+
 $("set-wsl").addEventListener("change", (e) => changeSetting({ wsl: e.target.checked }));
 $("set-homes").addEventListener("change", (e) => changeSetting({ homes: lines(e.target.value) }));
 $("update-get").addEventListener("click", () => post("/api/open", { target: "releases" }).catch(() => {}));
@@ -2144,8 +2874,15 @@ $("reload").addEventListener("click", async () => {
 });
 
 for (const [id, key] of [["set-language", "language"], ["set-menubar", "menuBar"], ["set-theme", "theme"], ["set-numbers", "numbers"]]) {
-  $(id).addEventListener("change", (e) => changeSetting({ [key]: e.target.value }));
+  $(id).addEventListener("change", (e) => {
+    changeSetting({ [key]: e.target.value });
+    if (key === "menuBar") renderMenuBarPreview();
+  });
 }
+$("set-menubar-source").addEventListener("change", (e) => {
+  changeSetting({ menuQuotaSource: e.target.value });
+  renderMenuBarPreview();
+});
 
 // --- loop -----------------------------------------------------------------------
 
@@ -2153,7 +2890,10 @@ function render(s) {
   for (const src of s.sources || []) sourceInfo[src.id] = { label: src.label, color: src.color };
   $("loading").hidden = s.ready;
   renderPriceActions();
-  if (prefs.tab === "settings") renderArchiveStatus(s.archiveStatus);
+  if (prefs.tab === "settings") {
+    renderArchiveStatus(s.archiveStatus);
+    renderMenuBarPreview();
+  }
   if (!s.ready) {
     $("loading-text").textContent = t("loading", { done: s.seedDone, total: s.seedTotal || "…" });
     return;
@@ -2169,7 +2909,13 @@ async function tick() {
     const r = await fetch("/api/snapshot", { cache: "no-store" });
     snap = await r.json();
     render(snap);
+    if (priceRefreshPending && snap.ready && priceDialog.open && !priceSyncing && !priceBinding) {
+      priceRefreshPending = false;
+      loadPriceReview();
+    }
+    if (sourceDialog.open && ticks % 5 === 0) refreshSourceDiagnostics();
     if (prefs.tab === "stats" && ticks % 5 === 0) { refreshPeriod(); refreshActivity(); }
+    if (prefs.tab === "settings" && ticks % 5 === 0) refreshICloud();
     if (prefs.tab === "overview" && ticks % 10 === 0) refreshAlerts();
     if (ticks % 30 === 0) refreshStatus();
     if (prefs.tab === "sessions" && ticks % 5 === 0) refreshSessions();
@@ -2192,7 +2938,30 @@ async function start() {
   } catch { /* defaults */ }
   applyI18n();
   fetch("/api/locale", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: navigator.language || "" }) }).catch(() => {});
-  seg("period", prefs.period, (v) => { prefs.period = v; focus = ""; save("prefs", prefs); refreshPeriod(true); });
+  seg("period", prefs.period, (v) => {
+    prefs.period = v;
+    focus = "";
+    costAttribution.all = costAttribution.error = false;
+    save("prefs", prefs);
+    renderCostAttribution();
+    refreshPeriod(true);
+  });
+  seg("cost-attribution-dim", costAttribution.dim, (v) => {
+    costAttribution.dim = v;
+    costAttribution.all = false;
+    renderCostAttribution();
+  });
+  $("d-cost").addEventListener("click", () => {
+    costAttribution.open = !costAttribution.open;
+    costAttribution.error = false;
+    hideTip();
+    renderCostAttribution();
+    refreshPeriod(true);
+  });
+  $("cost-attribution-more").addEventListener("click", () => {
+    costAttribution.all = !costAttribution.all;
+    renderCostAttribution();
+  });
   seg("sessions-range", sessionsRange, setSessionsRange);
   $("session-search").addEventListener("submit", searchSessions);
   $("sd-conversation").addEventListener("click", toggleConversation);
@@ -2209,8 +2978,11 @@ async function start() {
   seg("metric", prefs.metric, (v) => { prefs.metric = v; save("prefs", prefs); renderStats(); });
   seg("dim", prefs.dim, (v) => { prefs.dim = v; dimAll = false; save("prefs", prefs); renderStats(); });
   $("to-sessions").addEventListener("click", () => showTab("sessions"));
+  $("overview-cost-link").addEventListener("click", showCostAlert);
   $("quit").addEventListener("click", () => fetch("/api/quit", { method: "POST" }));
   showTab(prefs.tab || "overview");
+  window.addEventListener("hashchange", openCostAlertLink);
+  openCostAlertLink();
   // the app may have changed settings while the panel was hidden (the
   // tray's orb item, the orb's position): read them again when shown
   document.addEventListener("visibilitychange", async () => {

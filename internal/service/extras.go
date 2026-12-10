@@ -186,7 +186,13 @@ func (s *Service) CustomPrices() (*pricing.Custom, error) {
 
 // SaveCustomPrices checks custom prices, writes them and reloads.
 func (s *Service) SaveCustomPrices(c *pricing.Custom) error {
-	if _, err := pricing.Bundled.With(c); err != nil {
+	s.pricesMu.Lock()
+	defer s.pricesMu.Unlock()
+	return s.saveCustomPrices(c)
+}
+
+func (s *Service) saveCustomPrices(c *pricing.Custom) error {
+	if _, err := synced().Current(time.Now()).With(c); err != nil {
 		return err
 	}
 	b, err := json.MarshalIndent(c, "", "  ")

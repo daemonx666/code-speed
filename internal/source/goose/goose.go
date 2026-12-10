@@ -33,12 +33,13 @@ const Goose usage.Source = "goose"
 
 func init() {
 	source.Register(source.Spec{
-		Source: Goose,
-		Label:  "Goose",
-		Color:  "#b45309",
-		Detect: func(string) bool { _, err := os.Stat(DBPath()); return err == nil },
-		Poller: func() source.Poller { return &poller{} },
-		Every:  5 * time.Second,
+		Source:          Goose,
+		Label:           "Goose",
+		Color:           "#b45309",
+		Detect:          func(string) bool { _, err := os.Stat(DBPath()); return err == nil },
+		CollectionPaths: func(string) []string { return []string{DBPath()} },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           5 * time.Second,
 	})
 }
 
@@ -201,9 +202,14 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		return nil
 	}
 	if err := p.ensure(path); err != nil {
+		source.ReportCollectionRead(sink, path, err)
 		return err
 	}
-	if p.db == nil || p.query == "" {
+	if p.db == nil {
+		return nil
+	}
+	if p.query == "" {
+		source.ReportCollectionRead(sink, path, source.ErrUnsupportedCollection)
 		return nil
 	}
 	first := !p.started
@@ -276,6 +282,7 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 	for _, st := range touched {
 		sink.Agent(st)
 	}
+	source.ReportCollectionRead(sink, path, nil)
 	return nil
 }
 

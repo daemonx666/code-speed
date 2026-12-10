@@ -34,8 +34,9 @@ func init() {
 			_, err := os.Stat(filepath.Join(home, ".factory"))
 			return err == nil
 		},
-		Poller: func() source.Poller { return &poller{} },
-		Every:  2 * time.Second,
+		CollectionPaths: func(home string) []string { return []string{root(home)} },
+		Poller:          func() source.Poller { return &poller{} },
+		Every:           2 * time.Second,
 	})
 }
 

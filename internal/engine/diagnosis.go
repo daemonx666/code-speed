@@ -62,6 +62,31 @@ func (e *Engine) todayPricingCounts(today *day) PricingCounts {
 	return counts
 }
 
+// ToolUsage is today's counted requests and prices needing review.
+type ToolUsage struct {
+	Date     string `json:"date"`
+	Requests int64  `json:"requests"`
+	Missing  int64  `json:"missing"`
+}
+
+func (e *Engine) TodayToolUsage(now time.Time, src usage.Source) ToolUsage {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := ToolUsage{Date: e.dayOf(now.UnixMilli())}
+	d := e.days[out.Date]
+	if d == nil || d.bySource[src] == nil {
+		return out
+	}
+	out.Requests = d.bySource[src].Requests
+	for model, row := range d.byModel {
+		if model.Source == src && row.Unpriced > 0 &&
+			e.pricingFallback(model.Model, "request_detail_unavailable").code != pricing.ReasonNoPublicRate {
+			out.Missing += row.Unpriced
+		}
+	}
+	return out
+}
+
 // PricingArchiveRevision changes when archived usage or its prices change.
 func (e *Engine) PricingArchiveRevision() uint64 {
 	e.mu.Lock()
@@ -95,12 +120,13 @@ func (e *Engine) DiagnosisReplay(now time.Time, months int, span DiagnosisRange)
 
 // UnpricedIssue identifies a group of requests with the same pricing issue.
 type UnpricedIssue struct {
-	Date   string       `json:"date"`
-	Source usage.Source `json:"source"`
-	Model  string       `json:"model"`
-	Count  int64        `json:"count"`
-	Reason string       `json:"reason"`
-	Detail string       `json:"detail,omitempty"`
+	Date    string       `json:"date"`
+	Source  usage.Source `json:"source"`
+	Model   string       `json:"model"`
+	Count   int64        `json:"count"`
+	Reason  string       `json:"reason"`
+	Detail  string       `json:"detail,omitempty"`
+	CanBind bool         `json:"canBind,omitempty"`
 }
 
 type datedModel struct {
@@ -144,10 +170,10 @@ func reasonCount(reasons map[pricingReason]int64) int64 {
 
 func addUnpriced(issues []UnpricedIssue, key datedModel, reasons map[pricingReason]int64, remainder int64, fallback pricingReason) []UnpricedIssue {
 	for reason, n := range reasons {
-		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, n, reason.code, reason.detail})
+		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, n, reason.code, reason.detail, false})
 	}
 	if remainder > 0 {
-		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, remainder, fallback.code, fallback.detail})
+		issues = append(issues, UnpricedIssue{key.date, key.Source, key.Model, remainder, fallback.code, fallback.detail, false})
 	}
 	return issues
 }
