@@ -112,6 +112,51 @@ func TestLocalSessionSearchAndActions(t *testing.T) {
 		}
 	}
 
+	messageSearch := func(q service.SessionSearch, want int) service.SessionMessageResults {
+		t.Helper()
+		rec := post("/api/sessions/messages/search", q, "application/json")
+		var result service.SessionMessageResults
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &result) != nil || len(result.Hits) != want {
+			t.Fatalf("message search %+v: %d %s", q, rec.Code, rec.Body.String())
+		}
+		return result
+	}
+	hits := messageSearch(service.SessionSearch{Keyword: "CAFÉ", Project: "my project", From: day, To: day}, 2).Hits
+	for _, hit := range hits {
+		var messages []service.SessionMessage
+		get(t, h, "/api/session/conversation?id="+url.QueryEscape(hit.Agent), &messages)
+		if hit.Anchor == "" || hit.Anchor != messages[0].Anchor || hit.Match != "Café" ||
+			hit.Before != "Fix the " || hit.After != " search" || hit.Ms != at.UnixMilli() {
+			t.Fatalf("message hit does not identify rendered message: %+v", hit)
+		}
+	}
+	messageSearch(service.SessionSearch{Keyword: "Café", From: at.AddDate(0, 0, 1).Format(time.DateOnly)}, 0)
+	messageSearch(service.SessionSearch{Keyword: "Café", From: day, To: day, Project: "different project"}, 0)
+	messageSearch(service.SessionSearch{Keyword: "Hidden context", From: day, To: day}, 0)
+	messageSearch(service.SessionSearch{Keyword: "Private tool output", From: day, To: day}, 0)
+	claudeHits := messageSearch(service.SessionSearch{Keyword: "claude response", From: day, To: day}, 1).Hits
+	var claudeMessages []service.SessionMessage
+	get(t, h, "/api/session/conversation?id="+url.QueryEscape(claudeLog), &claudeMessages)
+	if claudeHits[0].Anchor == "" || claudeHits[0].Anchor != claudeMessages[1].Anchor {
+		t.Fatalf("Claude result does not identify rendered message: %+v", claudeHits)
+	}
+	messageSearch(service.SessionSearch{Project: "my project", From: day, To: day}, 6)
+	if rec := post("/api/sessions/messages/search", service.SessionSearch{From: day, To: before.Format(time.DateOnly)}, "application/json"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid message search dates: %d", rec.Code)
+	}
+
+	var many []byte
+	for i := range 100 {
+		many = fmt.Appendf(many, "{\"type\":\"user\",\"timestamp\":%q,\"cwd\":%q,\"message\":{\"content\":%q}}\n",
+			stamp(at.Add(time.Duration(i)*time.Second)), filepath.Join(home, "results"), fmt.Sprintf("same label %03d", i))
+	}
+	longLog := filepath.Join(claude, "projects", "results", "many.jsonl")
+	writeSessionFixture(t, longLog, many)
+	bounded := messageSearch(service.SessionSearch{Keyword: "same label", Project: "results", From: day, To: day}, 80)
+	if !bounded.Truncated || bounded.Hits[0].After != " 099" || bounded.Hits[79].After != " 020" {
+		t.Fatalf("unexpected bounded results: truncated=%v, first=%+v, last=%+v", bounded.Truncated, bounded.Hits[0], bounded.Hits[79])
+	}
+
 	req := map[string]string{"id": archived}
 	rec := post("/api/session/export", req, "application/json")
 	var out struct{ Path string }

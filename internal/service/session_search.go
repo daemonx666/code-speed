@@ -35,6 +35,7 @@ type SessionSearch struct {
 type sessionQuery struct {
 	keyword, project, model string
 	from, until             int64
+	messages                bool
 }
 
 func filterTerm(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
@@ -59,25 +60,35 @@ func absoluteRoot(root source.Root) (source.Root, error) {
 // SearchSessions reads matching local logs independently of the live meter and
 // archive, so sealed days remain searchable after a restart.
 func (s *Service) SearchSessions(ctx context.Context, params SessionSearch) ([]engine.Session, error) {
-	query := sessionQuery{keyword: filterTerm(params.Keyword), project: filterTerm(params.Project), model: filterTerm(params.Model)}
+	out := []engine.Session{}
+	err := s.walkSessionSearch(ctx, params, false, func(log *sessionLog) {
+		out = append(out, log.detail.Session)
+	})
+	slices.SortFunc(out, func(a, b engine.Session) int {
+		return cmp.Or(cmp.Compare(b.LastMs, a.LastMs), cmp.Compare(a.Agent, b.Agent))
+	})
+	return out, err
+}
+
+func (s *Service) walkSessionSearch(ctx context.Context, params SessionSearch, messages bool, visit func(*sessionLog)) error {
+	query := sessionQuery{keyword: filterTerm(params.Keyword), project: filterTerm(params.Project), model: filterTerm(params.Model), messages: messages}
 	var start time.Time
 	if params.From != "" {
 		date, err := time.ParseInLocation(time.DateOnly, params.From, time.Local)
 		if err != nil {
-			return nil, ErrSessionDates
+			return ErrSessionDates
 		}
 		start, query.from = date, date.UnixMilli()
 	}
 	if params.To != "" {
 		date, err := time.ParseInLocation(time.DateOnly, params.To, time.Local)
 		if err != nil || (!start.IsZero() && date.Before(start)) {
-			return nil, ErrSessionDates
+			return ErrSessionDates
 		}
 		query.until = date.AddDate(0, 0, 1).UnixMilli()
 	}
 	prices := s.Monitor().Engine.Prices()
 	seen := map[string]bool{}
-	out := []engine.Session{}
 	for _, candidate := range s.sessionRoots() {
 		root, err := absoluteRoot(candidate)
 		if err != nil {
@@ -85,7 +96,7 @@ func (s *Service) SearchSessions(ctx context.Context, params SessionSearch) ([]e
 		}
 		for _, f := range source.DiscoverSessionLogs(ctx, []source.Root{root}, start) {
 			if ctx.Err() != nil {
-				return nil, ctx.Err()
+				return ctx.Err()
 			}
 			if seen[f.Path] {
 				continue
@@ -96,14 +107,11 @@ func (s *Service) SearchSessions(ctx context.Context, params SessionSearch) ([]e
 			}
 			seen[f.Path] = true
 			if log.matches() {
-				out = append(out, log.detail.Session)
+				visit(log)
 			}
 		}
 	}
-	slices.SortFunc(out, func(a, b engine.Session) int {
-		return cmp.Or(cmp.Compare(b.LastMs, a.LastMs), cmp.Compare(a.Agent, b.Agent))
-	})
-	return out, ctx.Err()
+	return ctx.Err()
 }
 
 func (s *Service) localSession(ctx context.Context, agent string, conversation bool) (*sessionLog, error) {

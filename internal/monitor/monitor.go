@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"sort"
@@ -95,6 +96,9 @@ func (m *Monitor) saveHistory(now time.Time) {
 	if err := m.Engine.SaveHistory(m.HistoryPath, now.UnixMilli()); err != nil {
 		log.Printf("history: %v", err)
 	}
+	if err := m.Engine.SaveQuotaHistory(filepath.Join(filepath.Dir(m.HistoryPath), "quota-history.json")); err != nil {
+		log.Printf("quota history: %v", err)
+	}
 }
 
 // ArchiveStatus shows when the latest scheduled write succeeded.
@@ -151,6 +155,11 @@ func (m *Monitor) LoadHistory(path string) {
 	m.Engine.TrackOpenUsage(time.Now())
 	if err := m.Engine.LoadHistory(path); err != nil {
 		log.Printf("history: %v", err)
+	}
+	if path != "" {
+		if err := m.Engine.LoadQuotaHistory(filepath.Join(filepath.Dir(path), "quota-history.json")); err != nil {
+			log.Printf("quota history: %v", err)
+		}
 	}
 }
 

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -272,6 +273,14 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			s.CheckStatus(r.Context(), true)
 		}
 		writeJSON(w, map[string]any{"check": s.Settings().StatusCheck, "providers": s.Status(), "all": status.Providers})
+	})
+	mux.HandleFunc("GET /api/quota-history", func(w http.ResponseWriter, _ *http.Request) {
+		st := s.Settings()
+		windows := s.Monitor().Engine.QuotaHistory(time.Now().UnixMilli())
+		windows = slices.DeleteFunc(windows, func(q engine.QuotaHistoryView) bool {
+			return !st.Enabled(q.Source) || slices.Contains(st.Hidden, q.Source)
+		})
+		writeJSON(w, windows)
 	})
 	mux.HandleFunc("/api/activity", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.Monitor().Engine.Activity(time.Now().UnixMilli()))

@@ -34,6 +34,18 @@ func sessionAPI(mux *http.ServeMux, s *service.Service) {
 		}
 		writeJSON(w, list)
 	})
+	mux.HandleFunc("POST /api/sessions/messages/search", func(w http.ResponseWriter, r *http.Request) {
+		var q service.SessionSearch
+		if !sessionJSON(w, r, &q) {
+			return
+		}
+		result, err := s.SearchSessionMessages(r.Context(), q)
+		if err != nil {
+			sessionError(w, err)
+			return
+		}
+		writeJSON(w, result)
+	})
 	mux.HandleFunc("GET /api/session/conversation", func(w http.ResponseWriter, r *http.Request) {
 		m, err := s.SessionConversation(r.Context(), r.URL.Query().Get("id"))
 		if err != nil {

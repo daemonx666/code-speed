@@ -229,15 +229,23 @@ function applyTheme(theme) {
 
 // --- tabs and segmented controls ---------------------------------------------
 
-const tabs = [...document.querySelectorAll('[role="tab"]')];
-function showTab(name, focus) {
-  for (const tab of tabs) {
-    const on = tab.id === "tab-" + name;
+const tabs = [...document.querySelectorAll(".tabs [role=tab]")];
+const settingsTabs = [...$("settings-tabs").querySelectorAll("[role=tab]")];
+
+function selectTab(group, selected, focus) {
+  for (const tab of group) {
+    const on = tab === selected;
     tab.setAttribute("aria-selected", on);
     tab.tabIndex = on ? 0 : -1;
     $(tab.getAttribute("aria-controls")).hidden = !on;
     if (on && focus) tab.focus();
   }
+}
+
+function showTab(name, focus) {
+  const tab = $("tab-" + name) || tabs[0];
+  name = tab.id.slice(4);
+  selectTab(tabs, tab, focus);
   prefs.tab = name;
   save("prefs", prefs);
   if (name === "stats") refreshPeriod();
@@ -245,16 +253,29 @@ function showTab(name, focus) {
   if (name === "sessions") refreshSessions();
   refreshICloud();
 }
-for (const tab of tabs) {
-  tab.addEventListener("click", () => showTab(tab.id.slice(4)));
-  tab.addEventListener("keydown", (e) => {
-    const i = tabs.indexOf(tab);
-    const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : null;
-    if (next === null) return;
-    e.preventDefault();
-    showTab(tabs[(next + tabs.length) % tabs.length].id.slice(4), true);
-  });
+
+function showSettingsSection(name, focus) {
+  const tab = $("settings-tab-" + name) || settingsTabs[0];
+  selectTab(settingsTabs, tab, focus);
+  prefs.settingsSection = tab.dataset.section;
+  save("prefs", prefs);
 }
+
+function bindTabs(group, activate) {
+  for (const tab of group) {
+    tab.addEventListener("click", () => activate(tab));
+    tab.addEventListener("keydown", (e) => {
+      const i = group.indexOf(tab);
+      const next = e.key === "ArrowRight" ? i + 1 : e.key === "ArrowLeft" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? group.length - 1 : null;
+      if (next === null) return;
+      e.preventDefault();
+      activate(group[(next + group.length) % group.length], true);
+    });
+  }
+}
+
+bindTabs(tabs, (tab, focus) => showTab(tab.id.slice(4), focus));
+bindTabs(settingsTabs, (tab, focus) => showSettingsSection(tab.dataset.section, focus));
 
 function seg(id, value, onPick) {
   const box = $(id);
@@ -709,6 +730,132 @@ function clock(ms, withDate) {
   return d.toLocaleString(LANG, o);
 }
 
+const quotaDialog = $("quota-history");
+const quotaWindow = $("quota-history-window");
+const quotaDetails = $("quota-history-details");
+let quotaWindows = [];
+let quotaHistoryRequest;
+let quotaHistoryOptions = "";
+let quotaHistoryRenderKey = "";
+
+const quotaWindowID = (q) => [q.source, q.kind, q.windowMinutes].join(":");
+const quotaPercent = (p) => p.toLocaleString(LANG, { maximumFractionDigits: 2 }) + "%";
+
+function drawQuotaHistory(q, samples) {
+  const plot = $("quota-history-plot");
+  const reset = q.resetsAtMs;
+  const span = q.windowMinutes * 60_000;
+  const start = reset - span;
+  const x = (ms) => (35 + 316 * (ms - start) / span).toFixed(1);
+  const y = (percent) => (115 - 105 * percent / 100).toFixed(1);
+  const make = (tag, attrs, text) => {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+    if (text) element.textContent = text;
+    return element;
+  };
+  plot.replaceChildren();
+  for (const value of [100, 50, 0]) {
+    plot.append(
+      make("line", { x1: x(start), x2: x(reset), y1: y(value), y2: y(value), class: "quota-grid" }),
+      make("text", { x: 30, y: Number(y(value)) + 3, "text-anchor": "end", class: "quota-axis" }, value + "%")
+    );
+  }
+  plot.append(make("line", { x1: x(reset), x2: x(reset), y1: y(0), y2: y(100), class: "quota-reset-line" }));
+  if (q.runsOutAtMs) {
+    const at = x(q.runsOutAtMs);
+    plot.append(make("line", { x1: at, x2: at, y1: y(0), y2: y(100), class: "quota-projection" }));
+  }
+  const maxGap = Math.max(30 * 60_000, span / 32);
+  const path = samples.map((sample, i) => {
+    const previous = samples[i - 1];
+    const join = previous && sample.atMs - previous.atMs <= maxGap && sample.usedPercent >= previous.usedPercent;
+    return (join ? "L" : "M") + x(sample.atMs) + " " + y(sample.usedPercent);
+  }).join(" ");
+  plot.append(make("path", { d: path, class: "quota-reading" }));
+  samples.forEach((sample, i) => {
+    plot.append(make("circle", { cx: x(sample.atMs), cy: y(sample.usedPercent), r: i === samples.length - 1 ? 3.2 : 1.25, class: "quota-sample" }));
+  });
+  for (const [id, ms] of [["quota-history-start", start], ["quota-history-end", reset]]) {
+    const time = $(id);
+    time.dateTime = new Date(ms).toISOString();
+    time.textContent = clock(ms, true);
+  }
+}
+
+function renderQuotaHistory() {
+  const q = quotaWindows.find((w) => quotaWindowID(w) === quotaWindow.value);
+  $("quota-history-data").hidden = !q;
+  if (!q) return;
+  const samples = q.samples || [];
+  const last = samples[samples.length - 1];
+  const forecast = last?.usedPercent >= 100 && !q.stale ? t("quotaHistory.exhausted") :
+    q.runsOutAtMs ? clock(q.runsOutAtMs, true) : q.lastsToReset ? t("quotaHistory.lasts") : "—";
+  if ($("quota-history-forecast").textContent !== forecast) $("quota-history-forecast").textContent = forecast;
+
+  const key = JSON.stringify([LANG, q.source, q.kind, q.resetsAtMs, samples, q.stale, forecast, quotaDetails.open]);
+  if (quotaHistoryRenderKey === key) return;
+  quotaHistoryRenderKey = key;
+  $("quota-history-used").textContent = last ? quotaPercent(last.usedPercent) : "—";
+  $("quota-history-reset").textContent = clock(q.resetsAtMs, true);
+  $("quota-history-note").textContent = t(!last ? "quotaHistory.expired" : q.stale ? "quotaHistory.stale" : "quotaHistory.current",
+    { n: samples.length.toLocaleString(LANG), time: clock(q.observedMs, true) });
+  $("quota-history-figure").hidden = quotaDetails.hidden = !last;
+  if (last) drawQuotaHistory(q, samples);
+  $("quota-history-rows").replaceChildren(...(quotaDetails.open ? samples.slice().reverse().map((sample) => {
+    const row = el("tr");
+    row.append(el("td", "", clock(sample.atMs, true)), el("td", "", quotaPercent(sample.usedPercent)));
+    return row;
+  }) : []));
+}
+
+function quotaHistoryStatus(message) {
+  const status = $("quota-history-state");
+  if (status.textContent !== message) status.textContent = message;
+  status.hidden = !message;
+}
+
+async function refreshQuotaHistory(initial) {
+  if (quotaHistoryRequest) return;
+  const request = new AbortController();
+  quotaHistoryRequest = request;
+  try {
+    const response = await fetch("/api/quota-history", { cache: "no-store", signal: request.signal });
+    if (!response.ok) throw new Error(response.status);
+    const windows = await response.json();
+    if (!quotaDialog.open || request.signal.aborted) return;
+    const selected = initial ? (snap?.menuBar?.tightest && quotaWindowID(snap.menuBar.tightest)) : quotaWindow.value;
+    const options = JSON.stringify([LANG, windows.map(quotaWindowID)]);
+    quotaWindows = windows;
+    if (options !== quotaHistoryOptions) {
+      quotaHistoryOptions = options;
+      quotaWindow.replaceChildren(...windows.map((q) => {
+        const option = el("option", "", label(q.source) + " · " + windowName(q));
+        option.value = quotaWindowID(q);
+        return option;
+      }));
+    }
+    const fallback = windows.find((q) => !q.stale) || windows[0];
+    quotaWindow.value = windows.some((q) => quotaWindowID(q) === selected) ? selected : fallback ? quotaWindowID(fallback) : "";
+    quotaHistoryStatus(windows.length ? "" : t("quotaHistory.empty"));
+    renderQuotaHistory();
+  } catch {
+    if (request.signal.aborted) return;
+    quotaHistoryStatus(t("quotaHistory.error"));
+    $("quota-history-data").hidden = true;
+  } finally {
+    if (quotaHistoryRequest === request) quotaHistoryRequest = undefined;
+  }
+}
+
+function openQuotaHistory() {
+  $("quota-history-data").hidden = true;
+  quotaDetails.open = false;
+  quotaHistoryStatus(t("quotaHistory.loading"));
+  quotaDialog.showModal();
+  refreshQuotaHistory(true);
+}
+
 function duration(ms) {
   const m = Math.round(ms / 60000);
   if (m < 1) return LANG === "zh-CN" ? "不到 1 分钟" : "<1 min";
@@ -728,6 +875,119 @@ function sessionDate(daysAgo) {
   const pad = (n) => String(n).padStart(2, "0");
   return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-");
 }
+
+const globalSearchDialog = $("global-search");
+const globalSearchForm = $("global-search-form");
+const globalSearchInput = $("global-search-keyword");
+const globalSearchResults = $("global-search-results");
+const globalSearchTrigger = $("global-search-open");
+let globalSearchRequest;
+
+function openGlobalSearch() {
+  if (globalSearchDialog.open) {
+    globalSearchInput.focus();
+    return;
+  }
+  if (document.querySelector("dialog[open]")) return;
+  if (!globalSearchForm.dataset.initialized) {
+    globalSearchForm.elements.from.value = sessionDate(6);
+    globalSearchForm.elements.to.value = sessionDate(0);
+    globalSearchForm.dataset.initialized = "true";
+  }
+  globalSearchDialog.showModal();
+}
+
+function addHighlightedText(element, before, match, after) {
+  element.append(before);
+  const mark = match ? el("mark", "search-match", match) : null;
+  if (mark) element.append(mark);
+  element.append(after);
+  return mark;
+}
+
+function renderGlobalSearchHits(hits) {
+  globalSearchResults.replaceChildren(...hits.map((hit) => {
+    const item = el("li");
+    const result = el("button", "search-hit");
+    result.type = "button";
+    const heading = el("span", "s-head");
+    heading.append(dot(hit.source), el("strong", "s-name", hit.project || label(hit.source)));
+    const info = el("span", "search-hit-meta",
+      [label(hit.source), t("session." + hit.role), hit.ms && clock(hit.ms, true)].filter(Boolean).join(" · "));
+    const snippet = el("span", "search-hit-preview");
+    addHighlightedText(snippet, hit.before || "", hit.match, hit.after || "");
+    result.append(heading, info, snippet);
+    result.addEventListener("click", () => {
+      globalSearchDialog.close();
+      openSession(hit.agent, globalSearchTrigger, undefined, hit);
+    });
+    item.append(result);
+    return item;
+  }));
+}
+
+async function searchAllSessions(event) {
+  event.preventDefault();
+  globalSearchRequest?.abort();
+  globalSearchRequest = undefined;
+  const status = $("global-search-status");
+  const query = Object.fromEntries(new FormData(globalSearchForm));
+  globalSearchResults.replaceChildren();
+  if (query.from && query.to && query.from > query.to) {
+    status.textContent = t("sessions.dateError");
+    return;
+  }
+  const request = new AbortController();
+  globalSearchRequest = request;
+  status.textContent = t("sessions.searching");
+  try {
+    const { hits, truncated } = await post("/api/sessions/messages/search", query, request.signal);
+    if (globalSearchRequest !== request || !globalSearchDialog.open) return;
+    renderGlobalSearchHits(hits);
+    status.textContent = t(truncated ? "globalSearch.truncated" : hits.length ? "globalSearch.matches" : "globalSearch.empty",
+      { n: hits.length });
+  } catch (e) {
+    if (globalSearchRequest === request) {
+      status.textContent = t(e.status === 400 ? "sessions.dateError" : "sessions.searchError");
+    }
+  } finally {
+    if (globalSearchRequest === request) globalSearchRequest = undefined;
+  }
+}
+
+const searchOnMac = /mac/i.test(navigator.userAgentData?.platform || navigator.platform);
+$("global-search-shortcut").textContent = searchOnMac ? "⌘K" : "Ctrl+K";
+globalSearchTrigger.setAttribute("aria-keyshortcuts", searchOnMac ? "Meta+K" : "Control+K");
+globalSearchTrigger.addEventListener("click", openGlobalSearch);
+globalSearchForm.addEventListener("submit", searchAllSessions);
+globalSearchDialog.addEventListener("close", () => {
+  if (globalSearchDialog.open || !globalSearchRequest) return;
+  globalSearchRequest.abort();
+  globalSearchRequest = undefined;
+  $("global-search-status").textContent = "";
+});
+document.addEventListener("keydown", (event) => {
+  const modifier = searchOnMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!modifier || event.altKey || event.shiftKey || event.isComposing || event.key.toLowerCase() !== "k") return;
+  if (!globalSearchDialog.open && document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  if (!event.repeat) openGlobalSearch();
+});
+globalSearchDialog.addEventListener("keydown", (event) => {
+  if (event.isComposing || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+  const buttons = [...globalSearchResults.querySelectorAll("button")];
+  if (!buttons.length) return;
+  if (event.target === globalSearchInput && event.key === "ArrowDown") {
+    event.preventDefault();
+    buttons[0].focus();
+    return;
+  }
+  const index = buttons.indexOf(event.target);
+  if (index < 0) return;
+  event.preventDefault();
+  if (event.key === "ArrowUp" && index === 0) globalSearchInput.focus();
+  else buttons[Math.min(index + (event.key === "ArrowDown" ? 1 : -1), buttons.length - 1)].focus();
+});
 
 function setSessionsRange(range) {
   if (sessionsRange === range) return;
@@ -822,7 +1082,8 @@ function renderSessionList(list) {
 }
 
 let sdRows = [], sdAll = false, lastDetail = null;
-let conversationController = null, sessionMessages = [], shownMessages = 0;
+let conversationController = null, conversationHit, sessionMessages = [];
+let shownMessageStart = 0, shownMessageEnd = 0;
 
 function sessionStatus(key, args) {
   const status = $("sd-action-status");
@@ -834,9 +1095,10 @@ function closeConversation() {
   conversationController?.abort();
   conversationController = null;
   sessionMessages = [];
-  shownMessages = 0;
+  conversationHit = undefined;
+  shownMessageStart = shownMessageEnd = 0;
   $("sd-messages").replaceChildren();
-  $("sd-message-more").hidden = true;
+  $("sd-message-prev").hidden = $("sd-message-more").hidden = true;
   $("sd-transcript").hidden = true;
   $("sd-conversation").setAttribute("aria-expanded", "false");
   $("sd-conversation").dataset.i18n = "session.conversation";
@@ -845,7 +1107,7 @@ function closeConversation() {
 
 let sessionReturnTab = "";
 
-async function openSession(id, trigger, scopedDetail) {
+async function openSession(id, trigger, scopedDetail, messageHit) {
   if (!id) return;
   sessionReturnTab = prefs.tab === "sessions" ? "" : prefs.tab;
   if (prefs.tab !== "sessions") showTab("sessions");
@@ -876,9 +1138,15 @@ async function openSession(id, trigger, scopedDetail) {
     const r = await fetch("/api/session?id=" + encodeURIComponent(id), { cache: "no-store", signal: controller.signal });
     if (!r.ok) throw new Error();
     const detail = await r.json();
-    if (sessionController === controller) renderSessionDetail(detail);
+    if (sessionController !== controller) return;
+    renderSessionDetail(detail);
+    if (messageHit && detail.transcript) await openConversation(messageHit);
+    else if (messageHit) sessionStatus("globalSearch.unavailable");
   } catch {
-    if (sessionController === controller) $("sd-title").textContent = t("session.detailError");
+    if (sessionController === controller) {
+      $("sd-title").textContent = t("session.detailError");
+      if (messageHit) sessionStatus("globalSearch.unavailable");
+    }
   }
 }
 
@@ -924,32 +1192,76 @@ function renderSessionDetail(d) {
   renderRequestRows();
 }
 
-function showMoreMessages() {
-  const end = Math.min(shownMessages + 30, sessionMessages.length);
+function appendMessageRange(start, end, prepend = false) {
   const list = $("sd-messages");
-  for (const m of sessionMessages.slice(shownMessages, end)) {
+  const fragment = document.createDocumentFragment();
+  let target = null;
+  for (const m of sessionMessages.slice(start, end)) {
     const item = el("li", "session-message " + m.role);
     const meta = el("div", "row between");
     meta.append(el("strong", "", t("session." + m.role)));
     if (m.ms) meta.append(el("span", "muted", clock(m.ms, true)));
-    item.append(meta, el("pre", "transcript-text", m.text));
-    list.append(item);
+    const text = el("pre", "transcript-text");
+    if (conversationHit && m.anchor === conversationHit.anchor) {
+      item.classList.add("message-hit");
+      const term = conversationHit.match;
+      const index = term ? m.text.indexOf(term) : -1;
+      target = index >= 0 ? addHighlightedText(text, m.text.slice(0, index), term, m.text.slice(index + term.length)) : item;
+      target.tabIndex = -1;
+    } else {
+      text.textContent = m.text;
+    }
+    item.append(meta, text);
+    fragment.append(item);
   }
-  shownMessages = end;
-  const more = $("sd-message-more");
-  more.hidden = end === sessionMessages.length;
-  more.textContent = t("session.moreMessages", { n: sessionMessages.length - end });
+  if (prepend) list.prepend(fragment);
+  else list.append(fragment);
+  return target;
 }
 
-async function toggleConversation() {
-  const button = $("sd-conversation");
-  if (button.getAttribute("aria-expanded") === "true") {
+function updateMessagePaging() {
+  $("sd-messages").start = shownMessageStart + 1;
+  const earlier = $("sd-message-prev");
+  earlier.hidden = shownMessageStart === 0;
+  earlier.textContent = t("globalSearch.earlier", { n: shownMessageStart });
+  const later = $("sd-message-more");
+  later.hidden = shownMessageEnd === sessionMessages.length;
+  later.textContent = t("session.moreMessages", { n: sessionMessages.length - shownMessageEnd });
+}
+
+function showEarlierMessages() {
+  const list = $("sd-messages");
+  const first = list.firstElementChild;
+  const top = first?.getBoundingClientRect().top;
+  const start = Math.max(0, shownMessageStart - 30);
+  appendMessageRange(start, shownMessageStart, true);
+  shownMessageStart = start;
+  updateMessagePaging();
+  if (first) window.scrollBy(0, first.getBoundingClientRect().top - top);
+}
+
+function showMoreMessages() {
+  const end = Math.min(shownMessageEnd + 30, sessionMessages.length);
+  appendMessageRange(shownMessageEnd, end);
+  shownMessageEnd = end;
+  updateMessagePaging();
+}
+
+function toggleConversation() {
+  if ($("sd-conversation").getAttribute("aria-expanded") === "true") {
     closeConversation();
     sessionStatus();
-    return;
+  } else {
+    openConversation();
   }
+}
+
+async function openConversation(hit) {
+  const button = $("sd-conversation");
   const controller = new AbortController();
+  conversationController?.abort();
   conversationController = controller;
+  conversationHit = hit;
   button.setAttribute("aria-expanded", "true");
   button.dataset.i18n = "session.hideConversation";
   button.textContent = t("session.hideConversation");
@@ -962,13 +1274,22 @@ async function toggleConversation() {
     const messages = await r.json();
     if (conversationController !== controller) return;
     sessionMessages = messages;
+    const index = hit ? messages.findIndex((m) => m.anchor === hit.anchor) : -1;
+    shownMessageStart = index < 0 ? 0 : Math.max(0, index - 12);
+    shownMessageEnd = Math.min(shownMessageStart + 30, messages.length);
     $("sd-transcript").hidden = false;
-    showMoreMessages();
-    sessionStatus();
+    $("sd-messages").replaceChildren();
+    const target = appendMessageRange(shownMessageStart, shownMessageEnd);
+    updateMessagePaging();
+    sessionStatus(hit && index < 0 ? "globalSearch.unavailable" : "");
+    if (target) {
+      target.focus({ preventScroll: true });
+      target.scrollIntoView({ block: "center" });
+    }
   } catch {
     if (conversationController !== controller) return;
     closeConversation();
-    sessionStatus("session.actionError");
+    sessionStatus(hit ? "globalSearch.unavailable" : "session.actionError");
   }
 }
 
@@ -2913,6 +3234,7 @@ async function tick() {
       priceRefreshPending = false;
       loadPriceReview();
     }
+    if (quotaDialog.open && ticks % 15 === 0) refreshQuotaHistory(false);
     if (sourceDialog.open && ticks % 5 === 0) refreshSourceDiagnostics();
     if (prefs.tab === "stats" && ticks % 5 === 0) { refreshPeriod(); refreshActivity(); }
     if (prefs.tab === "settings" && ticks % 5 === 0) refreshICloud();
@@ -2965,6 +3287,7 @@ async function start() {
   seg("sessions-range", sessionsRange, setSessionsRange);
   $("session-search").addEventListener("submit", searchSessions);
   $("sd-conversation").addEventListener("click", toggleConversation);
+  $("sd-message-prev").addEventListener("click", showEarlierMessages);
   $("sd-message-more").addEventListener("click", showMoreMessages);
   $("sd-export").addEventListener("click", (e) => sessionAction("export", e.currentTarget));
   $("sd-project").addEventListener("click", (e) => sessionAction("project", e.currentTarget));
@@ -2979,7 +3302,17 @@ async function start() {
   seg("dim", prefs.dim, (v) => { prefs.dim = v; dimAll = false; save("prefs", prefs); renderStats(); });
   $("to-sessions").addEventListener("click", () => showTab("sessions"));
   $("overview-cost-link").addEventListener("click", showCostAlert);
+  $("overview-quota-link").addEventListener("click", openQuotaHistory);
+  quotaWindow.addEventListener("change", renderQuotaHistory);
+  quotaDetails.addEventListener("toggle", () => {
+    if (quotaDialog.open && !$("quota-history-data").hidden) renderQuotaHistory();
+  });
+  quotaDialog.addEventListener("close", () => {
+    quotaHistoryRequest?.abort();
+    quotaHistoryRequest = undefined;
+  });
   $("quit").addEventListener("click", () => fetch("/api/quit", { method: "POST" }));
+  showSettingsSection(prefs.settingsSection || "general");
   showTab(prefs.tab || "overview");
   window.addEventListener("hashchange", openCostAlertLink);
   openCostAlertLink();

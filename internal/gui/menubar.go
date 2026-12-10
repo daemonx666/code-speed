@@ -6,7 +6,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/daemonx666/code-speed/internal/cli"
 	"github.com/daemonx666/code-speed/internal/engine"
@@ -31,10 +30,6 @@ type trayStatus struct {
 	QuotaFallback string                  `json:"quotaFallback"`
 	Tightest      *trayQuota              `json:"tightest,omitempty"`
 }
-
-// trayQuotaMaxAge covers otherwise unexpired windows whose reading hasn't
-// been refreshed for an extended period of inactivity.
-const trayQuotaMaxAge = 6 * time.Hour
 
 func tighterQuota(a, b *trayQuota) bool {
 	if b == nil || a.Stale != b.Stale {
@@ -72,8 +67,7 @@ func trayQuotas(s engine.Snapshot, st settings.Settings) (map[usage.Source]*tray
 			}
 			q := &trayQuota{Source: quota.Source, Kind: w.Kind, WindowMinutes: w.WindowMinutes,
 				Remaining: value, ObservedMs: quota.ObservedMs, ResetsAtMs: w.ResetsAtMs, remaining: remaining,
-				Stale: quota.ObservedMs <= 0 || s.NowMs-quota.ObservedMs > trayQuotaMaxAge.Milliseconds() ||
-					(w.ResetsAtMs != 0 && w.ResetsAtMs <= s.NowMs)}
+				Stale: engine.QuotaStale(quota.ObservedMs, w.ResetsAtMs, s.NowMs)}
 			if tighterQuota(q, bySource[q.Source]) {
 				bySource[q.Source] = q
 			}

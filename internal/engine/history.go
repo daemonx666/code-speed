@@ -150,8 +150,8 @@ func (e *Engine) history(through string) historyFile {
 	return h
 }
 
-func writeHistory(path string, h historyFile) error {
-	b, err := json.Marshal(h)
+func writeHistory(path string, value any) error {
+	b, err := json.Marshal(value)
 	if err != nil {
 		return err
 	}

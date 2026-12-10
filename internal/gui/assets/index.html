@@ -8,7 +8,12 @@
 </head>
 <body>
 <header class="top">
-  <div class="brand"><span class="logo" aria-hidden="true"></span>Code Speed</div>
+  <div class="row between top-line">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>Code Speed</div>
+    <button id="global-search-open" type="button" class="global-search-open" aria-haspopup="dialog" aria-controls="global-search">
+      <span data-i18n="globalSearch.title"></span><kbd id="global-search-shortcut" aria-hidden="true"></kbd>
+    </button>
+  </div>
   <div class="seg tabs" role="tablist" aria-label="Code Speed">
     <button role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" data-i18n="tab.overview"></button>
     <button role="tab" id="tab-stats" aria-controls="view-stats" aria-selected="false" tabindex="-1" data-i18n="tab.stats"></button>
@@ -26,11 +31,11 @@
         <strong id="overview-cost">—</strong>
         <small data-i18n="attribution.title"></small>
       </button>
-      <div class="glance-item">
+      <button id="overview-quota-link" class="glance-item" type="button" aria-haspopup="dialog" aria-controls="quota-history">
         <span class="glance-label" data-i18n="overview.tightestQuota"></span>
         <strong id="overview-quota">—</strong>
         <small id="overview-quota-meta"></small>
-      </div>
+      </button>
     </div>
     <div class="card">
       <div class="row between"><h2 data-i18n="sessions.active"></h2><button class="link" id="to-sessions" type="button" data-i18n="sessions.all"></button></div>
@@ -45,13 +50,13 @@
       <div id="live-cost" class="muted small" hidden></div>
       <svg id="spark" class="spark" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg>
       <div id="live-sources" class="legend"></div>
+      <div class="hero-metrics">
+        <div><span data-i18n="avgToday"></span><b id="avg">—</b></div>
+        <div><span data-i18n="peakToday"></span><b id="peak">—</b></div>
+        <div><span data-i18n="lastReply"></span><b id="last">—</b></div>
+      </div>
+      <p id="last-detail" class="muted small"></p>
     </div>
-    <div class="tiles">
-      <div class="tile"><span data-i18n="avgToday"></span><b id="avg">—</b></div>
-      <div class="tile"><span data-i18n="peakToday"></span><b id="peak">—</b></div>
-      <div class="tile"><span data-i18n="lastReply"></span><b id="last">—</b></div>
-    </div>
-    <p id="last-detail" class="muted small"></p>
 
     <div class="card">
       <div class="row between">
@@ -114,7 +119,7 @@
       <div class="tile" id="tile-req"><span data-i18n="stats.requests"></span><b id="s-req">—</b><small class="delta" id="d-req"></small></div>
       <div class="tile" id="tile-avg"><span data-i18n="stats.avg"></span><b id="s-avg">—</b><small class="delta" id="d-avg"></small></div>
     </div>
-    <div class="row between"><p id="s-sub" class="muted small"></p><button id="stats-unpriced" class="link price-review-entry" type="button" aria-haspopup="dialog" data-i18n="priceReview.title" hidden></button></div>
+    <p id="s-sub" class="muted small"></p>
     <section id="cost-attribution" class="card" aria-labelledby="cost-attribution-title" hidden>
       <div class="row between">
         <h2 id="cost-attribution-title" tabindex="-1" data-i18n="attribution.title"></h2>
@@ -130,28 +135,7 @@
       <div id="cost-attribution-rows"></div>
       <button id="cost-attribution-more" class="link small-link" type="button" hidden></button>
     </section>
-    <div id="stats-pricing" class="tiles" aria-live="polite" aria-atomic="true">
-      <div class="tile"><span data-i18n="stats.pricingMissing"></span><b id="stats-pricing-missing">—</b></div>
-      <div class="tile"><span data-i18n="stats.pricingBackfill"></span><b id="stats-pricing-backfill">—</b></div>
-      <div class="tile"><span data-i18n="stats.pricingNoPublicRate"></span><b id="stats-pricing-no-public-rate">—</b></div>
-    </div>
-    <p id="stats-pricing-status" class="muted small" role="status" hidden></p>
-    <div id="icloud-stats" class="card" hidden>
-      <h2 id="icloud-stats-title" data-i18n="icloud.devices"></h2>
-      <p id="icloud-stats-status" class="muted small"></p>
-      <table class="rows" aria-labelledby="icloud-stats-title">
-        <thead><tr>
-          <th scope="col" data-i18n="icloud.device"></th>
-          <th scope="col" data-i18n="stats.requests"></th>
-          <th scope="col" data-i18n="stats.tokens"></th>
-          <th scope="col" data-i18n="stats.cost"></th>
-        </tr></thead>
-        <tbody id="icloud-device-rows"></tbody>
-        <tfoot id="icloud-device-total"></tfoot>
-      </table>
-    </div>
-
-    <div class="card">
+    <div class="card stats-trend">
       <div class="row between">
         <h2 id="chart-title"></h2>
         <div class="row segs">
@@ -167,6 +151,34 @@
       </div>
       <div id="chart" class="chart"></div>
       <div id="chart-legend" class="legend"></div>
+    </div>
+
+    <section class="card pricing-summary" aria-labelledby="stats-pricing-title">
+      <div class="row between">
+        <h2 id="stats-pricing-title" data-i18n="stats.pricingTitle"></h2>
+        <button id="stats-unpriced" class="link" type="button" aria-haspopup="dialog" data-i18n="priceReview.title" hidden></button>
+      </div>
+      <div id="stats-pricing" class="pricing-counts" aria-live="polite" aria-atomic="true">
+        <div><span data-i18n="stats.pricingMissing"></span><b id="stats-pricing-missing">—</b></div>
+        <div><span data-i18n="stats.pricingBackfill"></span><b id="stats-pricing-backfill">—</b></div>
+        <div><span data-i18n="stats.pricingNoPublicRate"></span><b id="stats-pricing-no-public-rate">—</b></div>
+      </div>
+      <p id="stats-pricing-status" class="muted small" role="status" hidden></p>
+    </section>
+
+    <div id="icloud-stats" class="card" hidden>
+      <h2 id="icloud-stats-title" data-i18n="icloud.devices"></h2>
+      <p id="icloud-stats-status" class="muted small"></p>
+      <table class="rows" aria-labelledby="icloud-stats-title">
+        <thead><tr>
+          <th scope="col" data-i18n="icloud.device"></th>
+          <th scope="col" data-i18n="stats.requests"></th>
+          <th scope="col" data-i18n="stats.tokens"></th>
+          <th scope="col" data-i18n="stats.cost"></th>
+        </tr></thead>
+        <tbody id="icloud-device-rows"></tbody>
+        <tfoot id="icloud-device-total"></tfoot>
+      </table>
     </div>
 
     <div class="card">
@@ -218,12 +230,10 @@
   <!-- Sessions -->
   <section id="view-sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
     <div id="session-list-view">
-      <div id="session-groups"></div>
-      <p id="sessions-none" class="muted small" hidden data-i18n="sessions.none"></p>
-      <div class="card">
+      <div class="card session-browser">
         <div class="row between">
           <h2 id="sessions-title" data-i18n="sessions.today"></h2>
-          <div class="seg small" id="sessions-range" role="radiogroup">
+          <div class="seg small" id="sessions-range" role="radiogroup" data-i18n-label="sessions.rangeLabel">
             <button role="radio" data-v="today" data-i18n="sessions.rangeToday"></button>
             <button role="radio" data-v="week" data-i18n="sessions.rangeWeek"></button>
             <button role="radio" data-v="search" data-i18n="sessions.search"></button>
@@ -242,6 +252,8 @@
         </form>
         <ul id="session-list" class="sessions"></ul>
       </div>
+      <div id="session-groups"></div>
+      <p id="sessions-none" class="muted small" hidden data-i18n="sessions.none"></p>
     </div>
     <div id="session-detail" hidden>
       <button id="session-back" class="link" type="button" data-i18n="session.back"></button>
@@ -264,6 +276,7 @@
       </div>
       <div id="sd-transcript" class="card" hidden>
         <h2 data-i18n="session.conversation"></h2>
+        <button id="sd-message-prev" class="link small-link" type="button" hidden></button>
         <ol id="sd-messages" class="session-messages"></ol>
         <button id="sd-message-more" class="link small-link" type="button" hidden></button>
       </div>
@@ -278,196 +291,216 @@
 
   <!-- Settings -->
   <section id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-    <div class="card form">
-      <h2 data-i18n="library.title"></h2>
-      <p class="muted small" data-i18n="library.note"></p>
-      <div class="row"><button id="open-library" class="btn" type="button" data-i18n="library.open"></button></div>
+    <div class="settings-tabs seg" id="settings-tabs" role="tablist" data-i18n-label="nav.settingsSections">
+      <button type="button" role="tab" id="settings-tab-general" data-section="general" aria-controls="settings-general" aria-selected="true" data-i18n="nav.general"></button>
+      <button type="button" role="tab" id="settings-tab-tools" data-section="tools" aria-controls="settings-tools" aria-selected="false" tabindex="-1" data-i18n="nav.tools"></button>
+      <button type="button" role="tab" id="settings-tab-costs" data-section="costs" aria-controls="settings-costs" aria-selected="false" tabindex="-1" data-i18n="nav.costs"></button>
+      <button type="button" role="tab" id="settings-tab-data" data-section="data" aria-controls="settings-data" aria-selected="false" tabindex="-1" data-i18n="settings.data"></button>
     </div>
+    <div id="settings-general" role="tabpanel" aria-labelledby="settings-tab-general">
+      <div class="card form">
+        <h2 data-i18n="settings.display"></h2>
+        <label class="field"><span data-i18n="settings.language"></span>
+          <select id="set-language">
+            <option value="auto" data-i18n="lang.auto"></option>
+            <option value="en">English</option>
+            <option value="zh-CN">简体中文</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="settings.menubar"></span>
+          <select id="set-menubar">
+            <option value="smart" data-i18n="menubar.smart"></option>
+            <option value="quota" data-i18n="menubar.quota"></option>
+            <option value="compact" data-i18n="menubar.compact"></option>
+            <option value="speed" data-i18n="menubar.speed"></option>
+            <option value="speed-cost" data-i18n="menubar.speed-cost"></option>
+            <option value="cost" data-i18n="menubar.cost"></option>
+            <option value="icon" data-i18n="menubar.icon"></option>
+          </select>
+        </label>
+        <label id="menubar-source-field" class="field" hidden>
+          <span data-i18n="menubar.quotaSource"></span>
+          <select id="set-menubar-source"></select>
+        </label>
+        <div class="row between menubar-preview">
+          <span id="menubar-preview-label" class="muted" data-i18n="menubar.preview"></span>
+          <div class="menubar-preview-item">
+            <span class="logo" aria-hidden="true"></span>
+            <output id="menubar-preview" for="set-menubar set-menubar-source" aria-labelledby="menubar-preview-label" aria-live="off"></output>
+          </div>
+        </div>
+        <p class="muted small" data-i18n="menubar.note"></p>
+        <label class="field"><span data-i18n="settings.numbers"></span>
+          <select id="set-numbers">
+            <option value="metric" data-i18n="numbers.metric"></option>
+            <option value="cjk" data-i18n="numbers.cjk"></option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="settings.theme"></span>
+          <select id="set-theme">
+            <option value="auto" data-i18n="theme.auto"></option>
+            <option value="light" data-i18n="theme.light"></option>
+            <option value="dark" data-i18n="theme.dark"></option>
+          </select>
+        </label>
+      </div>
 
-    <div class="card form">
-      <label class="field"><span data-i18n="settings.language"></span>
-        <select id="set-language">
-          <option value="auto" data-i18n="lang.auto"></option>
-          <option value="en">English</option>
-          <option value="zh-CN">简体中文</option>
-        </select>
-      </label>
-      <label class="field"><span data-i18n="settings.menubar"></span>
-        <select id="set-menubar">
-          <option value="smart" data-i18n="menubar.smart"></option>
-          <option value="quota" data-i18n="menubar.quota"></option>
-          <option value="compact" data-i18n="menubar.compact"></option>
-          <option value="speed" data-i18n="menubar.speed"></option>
-          <option value="speed-cost" data-i18n="menubar.speed-cost"></option>
-          <option value="cost" data-i18n="menubar.cost"></option>
-          <option value="icon" data-i18n="menubar.icon"></option>
-        </select>
-      </label>
-      <label id="menubar-source-field" class="field" hidden>
-        <span data-i18n="menubar.quotaSource"></span>
-        <select id="set-menubar-source"></select>
-      </label>
-      <div class="row between menubar-preview">
-        <span id="menubar-preview-label" class="muted" data-i18n="menubar.preview"></span>
-        <div class="menubar-preview-item">
-          <span class="logo" aria-hidden="true"></span>
-          <output id="menubar-preview" for="set-menubar set-menubar-source" aria-labelledby="menubar-preview-label" aria-live="off"></output>
+      <div class="card form">
+        <h2 data-i18n="alerts.title"></h2>
+        <label class="field"><span data-i18n="alerts.quota"></span><input id="set-alert-quota" class="short" type="text" inputmode="decimal" placeholder="80, 95"></label>
+        <label class="field"><span data-i18n="alerts.pace"></span><input id="set-alert-pace" type="checkbox" class="switch" role="switch"></label>
+        <label class="field"><span data-i18n="alerts.budget"></span><input id="set-alert-budget" type="checkbox" class="switch" role="switch"></label>
+        <label class="field"><span data-i18n="alerts.peak"></span><input id="set-alert-peak" type="checkbox" class="switch" role="switch"></label>
+        <label class="field"><span data-i18n="alerts.costJump"></span><input id="set-alert-cost-jump" type="checkbox" class="switch" role="switch" aria-describedby="cost-jump-note"></label>
+        <div id="cost-jump-thresholds" class="form" hidden>
+          <label class="field"><span data-i18n="alerts.costJumpPercent"></span><input id="set-alert-cost-percent" type="number" min="1" max="10000" step="any"></label>
+          <label class="field"><span data-i18n="alerts.costJumpUSD"></span><input id="set-alert-cost-usd" type="number" min="0.01" max="9999999" step="any"></label>
+          <p id="cost-jump-note" class="muted small" data-i18n="alerts.costJumpNote"></p>
+        </div>
+        <p class="muted small" data-i18n="alerts.note"></p>
+      </div>
+
+      <div class="card form">
+        <h2 data-i18n="system.title"></h2>
+        <label class="field"><span data-i18n="system.login"></span><input id="set-login" type="checkbox" class="switch" role="switch"></label>
+        <label class="field"><span data-i18n="orb.label"></span><input id="set-orb" type="checkbox" class="switch" role="switch" aria-describedby="orb-note"></label>
+        <p id="orb-note" class="muted small" data-i18n="orb.note"></p>
+        <label class="field"><span data-i18n="system.shortcut"></span>
+          <select id="set-shortcut">
+            <option value="" data-i18n="system.shortcutOff"></option>
+            <option value="CmdOrCtrl+Shift+K">⇧⌘K / Ctrl+Shift+K</option>
+            <option value="CmdOrCtrl+Alt+S">⌥⌘S / Ctrl+Alt+S</option>
+            <option value="CmdOrCtrl+Shift+Space">⇧⌘Space / Ctrl+Shift+Space</option>
+          </select>
+        </label>
+        <label class="field"><span data-i18n="system.updates"></span><input id="set-updates" type="checkbox" class="switch" role="switch"></label>
+        <div class="row between"><span id="update-status" class="muted small" role="status"></span><span class="row"><button id="update-install" class="btn" type="button" hidden data-i18n="update.install"></button><button id="update-get" class="btn" type="button" hidden data-i18n="system.download"></button></span></div>
+        <label class="field"><span data-i18n="update.auto"></span><input id="set-auto-update" type="checkbox" class="switch" role="switch" aria-describedby="auto-update-note"></label>
+        <p id="auto-update-note" class="muted small" data-i18n="update.autoNote"></p>
+      </div>
+    </div>
+    <div id="settings-tools" role="tabpanel" aria-labelledby="settings-tab-tools" hidden>
+      <div class="card">
+        <h2 data-i18n="settings.sources"></h2>
+        <ul id="set-sources" class="sources"></ul>
+        <p class="muted small" data-i18n="settings.sources.note"></p>
+        <p class="muted small" data-i18n="order.note"></p>
+      </div>
+
+      <div class="card">
+        <div class="row between">
+          <div class="meta"><strong data-i18n="settings.claudeQuota"></strong><br><small id="bridge-status" class="muted"></small></div>
+          <input type="checkbox" class="switch" role="switch" id="set-claude-quota" aria-describedby="bridge-note">
+        </div>
+        <p id="bridge-note" class="muted small" data-i18n="settings.claudeQuota.note"></p>
+      </div>
+
+      <div class="card form">
+        <h2 data-i18n="places.title"></h2>
+        <label class="field" id="wsl-field" hidden><span data-i18n="places.wsl"></span><input id="set-wsl" type="checkbox" class="switch" role="switch" aria-describedby="wsl-note"></label>
+        <p id="wsl-note" class="muted small" hidden data-i18n="places.wslNote"></p>
+        <label class="stack"><span data-i18n="places.homes"></span>
+          <textarea id="set-homes" class="paths" rows="2" spellcheck="false" autocomplete="off"></textarea>
+        </label>
+        <p class="muted small" data-i18n="places.homesNote"></p>
+        <div id="set-paths"></div>
+        <p class="muted small" data-i18n="places.note"></p>
+      </div>
+
+      <div class="card form">
+        <h2 data-i18n="status.title"></h2>
+        <label class="field"><span data-i18n="status.check"></span><input id="set-status-check" type="checkbox" class="switch" role="switch" aria-describedby="status-note"></label>
+        <p id="status-note" class="muted small" data-i18n="status.note"></p>
+        <label class="field"><span data-i18n="status.auto"></span><input id="set-status-auto" type="checkbox" class="switch" role="switch"></label>
+        <div id="status-pick" class="chips"></div>
+      </div>
+
+      <div class="card form">
+        <h2 data-i18n="library.title"></h2>
+        <p class="muted small" data-i18n="library.note"></p>
+        <div class="row"><button id="open-library" class="btn" type="button" data-i18n="library.open"></button></div>
+      </div>
+
+      <div class="card">
+        <div class="row between"><h2 data-i18n="nav.toolsPlugins"></h2><button class="btn" id="reload" type="button" data-i18n="plugins.reload"></button></div>
+        <dl class="kv">
+          <dt data-i18n="plugins.dir"></dt><dd id="plugin-dir" class="mono"></dd>
+        </dl>
+        <ul id="plugin-list" class="sources"></ul>
+        <div class="row">
+          <button id="open-plugins" class="btn" type="button" data-i18n="open.plugins"></button>
         </div>
       </div>
-      <p class="muted small" data-i18n="menubar.note"></p>
-      <label class="field"><span data-i18n="settings.numbers"></span>
-        <select id="set-numbers">
-          <option value="metric" data-i18n="numbers.metric"></option>
-          <option value="cjk" data-i18n="numbers.cjk"></option>
-        </select>
-      </label>
-      <label class="field"><span data-i18n="settings.theme"></span>
-        <select id="set-theme">
-          <option value="auto" data-i18n="theme.auto"></option>
-          <option value="light" data-i18n="theme.light"></option>
-          <option value="dark" data-i18n="theme.dark"></option>
-        </select>
-      </label>
     </div>
-
-    <div class="card form">
-      <h2 data-i18n="alerts.title"></h2>
-      <label class="field"><span data-i18n="alerts.quota"></span><input id="set-alert-quota" class="short" type="text" inputmode="decimal" placeholder="80, 95"></label>
-      <label class="field"><span data-i18n="alerts.pace"></span><input id="set-alert-pace" type="checkbox" class="switch" role="switch"></label>
-      <label class="field"><span data-i18n="alerts.budget"></span><input id="set-alert-budget" type="checkbox" class="switch" role="switch"></label>
-      <label class="field"><span data-i18n="alerts.peak"></span><input id="set-alert-peak" type="checkbox" class="switch" role="switch"></label>
-      <label class="field"><span data-i18n="alerts.costJump"></span><input id="set-alert-cost-jump" type="checkbox" class="switch" role="switch" aria-describedby="cost-jump-note"></label>
-      <div id="cost-jump-thresholds" class="form" hidden>
-        <label class="field"><span data-i18n="alerts.costJumpPercent"></span><input id="set-alert-cost-percent" type="number" min="1" max="10000" step="any"></label>
-        <label class="field"><span data-i18n="alerts.costJumpUSD"></span><input id="set-alert-cost-usd" type="number" min="0.01" max="9999999" step="any"></label>
-        <p id="cost-jump-note" class="muted small" data-i18n="alerts.costJumpNote"></p>
+    <div id="settings-costs" role="tabpanel" aria-labelledby="settings-tab-costs" hidden>
+      <div class="card form">
+        <h2 data-i18n="settings.prices"></h2>
+        <label class="field"><span data-i18n="priceSync.label"></span><input id="set-price-sync" type="checkbox" class="switch" role="switch" aria-describedby="price-sync-note"></label>
+        <div class="row between"><span id="price-sync-status" class="muted small" role="status"></span><button id="price-sync-now" class="btn" type="button" data-i18n="priceSync.now"></button></div>
+        <p id="price-sync-note" class="muted small" data-i18n="priceSync.note"></p>
+        <div class="row price-review-actions"><button id="price-reprice" class="btn" type="button" aria-haspopup="dialog" data-i18n="priceReprice.run" disabled></button></div>
+        <dl class="kv">
+          <dt data-i18n="prices.file"></dt><dd id="prices-file"></dd>
+        </dl>
+        <details id="prices-editor">
+          <summary data-i18n="prices.edit"></summary>
+          <p class="muted small" data-i18n="prices.editNote"></p>
+          <table class="rows price-table" id="price-rows"></table>
+          <button id="price-add" class="link small-link" type="button" data-i18n="prices.add"></button>
+          <h2 class="sub-h" data-i18n="prices.multipliers"></h2>
+          <div id="mult-rows" class="subs-form"></div>
+          <div class="row between foot"><span id="prices-status" class="muted small" role="status"></span><button id="prices-save" class="btn" type="button" data-i18n="prices.save"></button></div>
+        </details>
       </div>
-      <p class="muted small" data-i18n="alerts.note"></p>
-    </div>
 
-    <div class="card form">
-      <h2 data-i18n="budget.settings"></h2>
-      <label class="field"><span data-i18n="currency.title"></span>
-        <span class="row"><select id="set-currency"></select><input id="set-rate" class="short" type="number" min="0" step="0.0001"></span>
-      </label>
-      <p id="rate-note" class="muted small"></p>
-      <label class="field"><span data-i18n="budget.daily"></span><span class="row"><span class="muted cur-sym"></span><input id="set-budget-daily" class="short" type="number" min="0" step="1" placeholder="0"></span></label>
-      <label class="field"><span data-i18n="budget.monthly"></span><span class="row"><span class="muted cur-sym"></span><input id="set-budget-monthly" class="short" type="number" min="0" step="1" placeholder="0"></span></label>
-    </div>
-
-    <div class="card form">
-      <h2 data-i18n="system.title"></h2>
-      <label class="field"><span data-i18n="system.login"></span><input id="set-login" type="checkbox" class="switch" role="switch"></label>
-      <label class="field"><span data-i18n="orb.label"></span><input id="set-orb" type="checkbox" class="switch" role="switch" aria-describedby="orb-note"></label>
-      <p id="orb-note" class="muted small" data-i18n="orb.note"></p>
-      <label class="field"><span data-i18n="system.shortcut"></span>
-        <select id="set-shortcut">
-          <option value="" data-i18n="system.shortcutOff"></option>
-          <option value="CmdOrCtrl+Shift+K">⇧⌘K / Ctrl+Shift+K</option>
-          <option value="CmdOrCtrl+Alt+S">⌥⌘S / Ctrl+Alt+S</option>
-          <option value="CmdOrCtrl+Shift+Space">⇧⌘Space / Ctrl+Shift+Space</option>
-        </select>
-      </label>
-      <label class="field"><span data-i18n="system.updates"></span><input id="set-updates" type="checkbox" class="switch" role="switch"></label>
-      <div class="row between"><span id="update-status" class="muted small" role="status"></span><span class="row"><button id="update-install" class="btn" type="button" hidden data-i18n="update.install"></button><button id="update-get" class="btn" type="button" hidden data-i18n="system.download"></button></span></div>
-      <label class="field"><span data-i18n="update.auto"></span><input id="set-auto-update" type="checkbox" class="switch" role="switch" aria-describedby="auto-update-note"></label>
-      <p id="auto-update-note" class="muted small" data-i18n="update.autoNote"></p>
-      <label class="field"><span data-i18n="priceSync.label"></span><input id="set-price-sync" type="checkbox" class="switch" role="switch" aria-describedby="price-sync-note"></label>
-      <div class="row between"><span id="price-sync-status" class="muted small" role="status"></span><button id="price-sync-now" class="btn" type="button" data-i18n="priceSync.now"></button></div>
-      <p id="price-sync-note" class="muted small" data-i18n="priceSync.note"></p>
-      <div class="row price-review-actions"><button id="price-reprice" class="btn" type="button" aria-haspopup="dialog" data-i18n="priceReprice.run" disabled></button></div>
-    </div>
-
-    <div class="card">
-      <div class="row between">
-        <div class="meta"><strong data-i18n="settings.claudeQuota"></strong><br><small id="bridge-status" class="muted"></small></div>
-        <input type="checkbox" class="switch" role="switch" id="set-claude-quota" aria-describedby="bridge-note">
+      <div class="card">
+        <h2 data-i18n="settings.subs"></h2>
+        <div id="set-subs" class="subs-form"></div>
+        <p class="muted small" data-i18n="settings.subs.note"></p>
       </div>
-      <p id="bridge-note" class="muted small" data-i18n="settings.claudeQuota.note"></p>
-    </div>
 
-    <div class="card">
-      <h2 data-i18n="settings.subs"></h2>
-      <div id="set-subs" class="subs-form"></div>
-      <p class="muted small" data-i18n="settings.subs.note"></p>
-    </div>
-
-    <div class="card">
-      <h2 data-i18n="settings.sources"></h2>
-      <ul id="set-sources" class="sources"></ul>
-      <p class="muted small" data-i18n="settings.sources.note"></p>
-      <p class="muted small" data-i18n="order.note"></p>
-    </div>
-
-    <div class="card form">
-      <h2 data-i18n="status.title"></h2>
-      <label class="field"><span data-i18n="status.check"></span><input id="set-status-check" type="checkbox" class="switch" role="switch" aria-describedby="status-note"></label>
-      <p id="status-note" class="muted small" data-i18n="status.note"></p>
-      <label class="field"><span data-i18n="status.auto"></span><input id="set-status-auto" type="checkbox" class="switch" role="switch"></label>
-      <div id="status-pick" class="chips"></div>
-    </div>
-
-    <div class="card form">
-      <h2 data-i18n="places.title"></h2>
-      <label class="field" id="wsl-field" hidden><span data-i18n="places.wsl"></span><input id="set-wsl" type="checkbox" class="switch" role="switch" aria-describedby="wsl-note"></label>
-      <p id="wsl-note" class="muted small" hidden data-i18n="places.wslNote"></p>
-      <label class="stack"><span data-i18n="places.homes"></span>
-        <textarea id="set-homes" class="paths" rows="2" spellcheck="false" autocomplete="off"></textarea>
-      </label>
-      <p class="muted small" data-i18n="places.homesNote"></p>
-      <div id="set-paths"></div>
-      <p class="muted small" data-i18n="places.note"></p>
-    </div>
-
-    <div class="card">
-      <div class="row between"><h2 data-i18n="settings.plugins"></h2><button class="btn" id="reload" type="button" data-i18n="plugins.reload"></button></div>
-      <dl class="kv">
-        <dt data-i18n="plugins.dir"></dt><dd id="plugin-dir" class="mono"></dd>
-        <dt data-i18n="prices.file"></dt><dd id="prices-file"></dd>
-      </dl>
-      <ul id="plugin-list" class="sources"></ul>
-      <div class="row">
-        <button id="open-plugins" class="btn" type="button" data-i18n="open.plugins"></button>
-        <button id="open-data" class="btn" type="button" data-i18n="open.data"></button>
+      <div class="card form">
+        <h2 data-i18n="budget.settings"></h2>
+        <label class="field"><span data-i18n="currency.title"></span>
+          <span class="row"><select id="set-currency"></select><input id="set-rate" class="short" type="number" min="0" step="0.0001"></span>
+        </label>
+        <p id="rate-note" class="muted small"></p>
+        <label class="field"><span data-i18n="budget.daily"></span><span class="row"><span class="muted cur-sym"></span><input id="set-budget-daily" class="short" type="number" min="0" step="1" placeholder="0"></span></label>
+        <label class="field"><span data-i18n="budget.monthly"></span><span class="row"><span class="muted cur-sym"></span><input id="set-budget-monthly" class="short" type="number" min="0" step="1" placeholder="0"></span></label>
       </div>
-      <details id="prices-editor">
-        <summary data-i18n="prices.edit"></summary>
-        <p class="muted small" data-i18n="prices.editNote"></p>
-        <table class="rows price-table" id="price-rows"></table>
-        <button id="price-add" class="link small-link" type="button" data-i18n="prices.add"></button>
-        <h2 class="sub-h" data-i18n="prices.multipliers"></h2>
-        <div id="mult-rows" class="subs-form"></div>
-        <div class="row between foot"><span id="prices-status" class="muted small" role="status"></span><button id="prices-save" class="btn" type="button" data-i18n="prices.save"></button></div>
-      </details>
     </div>
-
-    <div class="card form">
-      <h2 data-i18n="settings.data"></h2>
-      <label class="field"><span data-i18n="archive.title"></span><input id="set-archive" type="checkbox" class="switch" role="switch" aria-describedby="archive-note"></label>
-      <label class="field"><span data-i18n="archive.time"></span><input id="set-archive-time" class="archive-time" type="time" required aria-describedby="archive-note"></label>
-      <p id="archive-note" class="muted small" data-i18n="archive.note"></p>
-      <p id="archive-status" class="muted small" role="status" hidden></p>
-      <div class="row">
-        <button id="archive-export" type="button" class="btn" data-i18n="backup.export"></button>
-        <button id="archive-import" type="button" class="btn" aria-haspopup="dialog" data-i18n="backup.import"></button>
-        <input id="archive-file" type="file" accept=".json,application/json" hidden>
+    <div id="settings-data" role="tabpanel" aria-labelledby="settings-tab-data" hidden>
+      <div class="card form">
+        <h2 data-i18n="settings.data"></h2>
+        <label class="field"><span data-i18n="archive.title"></span><input id="set-archive" type="checkbox" class="switch" role="switch" aria-describedby="archive-note"></label>
+        <label class="field"><span data-i18n="archive.time"></span><input id="set-archive-time" class="archive-time" type="time" required aria-describedby="archive-note"></label>
+        <p id="archive-note" class="muted small" data-i18n="archive.note"></p>
+        <p id="archive-status" class="muted small" role="status" hidden></p>
+        <div class="row">
+          <button id="archive-export" type="button" class="btn" data-i18n="backup.export"></button>
+          <button id="archive-import" type="button" class="btn" aria-haspopup="dialog" data-i18n="backup.import"></button>
+          <input id="archive-file" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p id="archive-transfer-status" class="mono muted" role="status"></p>
+        <label class="field" for="set-icloud">
+          <span data-i18n="icloud.title"></span>
+          <input id="set-icloud" type="checkbox" class="switch" role="switch" aria-describedby="icloud-note" disabled>
+        </label>
+        <p id="icloud-note" class="muted small"></p>
+        <div id="icloud-controls" class="row between" hidden>
+          <span id="icloud-status" class="muted small" role="status"></span>
+          <button id="icloud-sync-now" class="btn" type="button" data-i18n="icloud.now"></button>
+        </div>
+        <div class="row">
+          <button id="open-data" class="btn" type="button" data-i18n="open.data"></button>
+        </div>
+        <dl class="kv">
+          <dt data-i18n="settings.dataDir"></dt><dd id="set-datadir" class="mono"></dd>
+          <dt data-i18n="settings.prices"></dt><dd id="set-prices"></dd>
+          <dt data-i18n="settings.version"></dt><dd id="set-version"></dd>
+        </dl>
+        <p class="muted small" data-i18n="settings.privacy"></p>
       </div>
-      <p id="archive-transfer-status" class="mono muted" role="status"></p>
-      <label class="field" for="set-icloud">
-        <span data-i18n="icloud.title"></span>
-        <input id="set-icloud" type="checkbox" class="switch" role="switch" aria-describedby="icloud-note" disabled>
-      </label>
-      <p id="icloud-note" class="muted small"></p>
-      <div id="icloud-controls" class="row between" hidden>
-        <span id="icloud-status" class="muted small" role="status"></span>
-        <button id="icloud-sync-now" class="btn" type="button" data-i18n="icloud.now"></button>
-      </div>
-      <dl class="kv">
-        <dt data-i18n="settings.dataDir"></dt><dd id="set-datadir" class="mono"></dd>
-        <dt data-i18n="settings.prices"></dt><dd id="set-prices"></dd>
-        <dt data-i18n="settings.version"></dt><dd id="set-version"></dd>
-      </dl>
-      <p class="muted small" data-i18n="settings.privacy"></p>
     </div>
     <div class="row between foot">
       <span id="saved" class="muted small" role="status"></span>
@@ -475,6 +508,65 @@
     </div>
   </section>
 </main>
+
+<dialog id="global-search" class="price-review global-search" aria-labelledby="global-search-title">
+  <header class="row between price-review-head">
+    <h1 id="global-search-title" data-i18n="globalSearch.title"></h1>
+    <form method="dialog"><button type="submit" class="btn" data-i18n="priceReview.close"></button></form>
+  </header>
+  <div class="price-review-body">
+    <form id="global-search-form" class="session-search">
+      <label class="session-keyword">
+        <span data-i18n="sessions.keyword"></span>
+        <input id="global-search-keyword" type="search" name="keyword" maxlength="256" autocomplete="off" autofocus>
+      </label>
+      <label class="session-keyword">
+        <span data-i18n="sessions.project"></span>
+        <input type="search" name="project" maxlength="256" autocomplete="off">
+      </label>
+      <label><span data-i18n="sessions.from"></span><input type="date" name="from"></label>
+      <label><span data-i18n="sessions.to"></span><input type="date" name="to"></label>
+      <div class="row session-search-foot">
+        <button class="btn" type="submit" data-i18n="sessions.search"></button>
+        <span id="global-search-status" class="muted" role="status"></span>
+      </div>
+    </form>
+    <ul id="global-search-results" class="sessions" aria-labelledby="global-search-title"></ul>
+  </div>
+</dialog>
+
+<dialog id="quota-history" class="price-review quota-history" aria-labelledby="quota-history-title">
+  <header class="row between price-review-head">
+    <h1 id="quota-history-title" data-i18n="quotaHistory.title"></h1>
+    <form method="dialog"><button type="submit" class="btn" data-i18n="priceReview.close" autofocus></button></form>
+  </header>
+  <div class="price-review-body">
+    <p id="quota-history-state" class="price-review-note" role="status"></p>
+    <div id="quota-history-data" hidden>
+      <div class="row between price-review-controls">
+        <label for="quota-history-window" data-i18n="quotaHistory.window"></label>
+        <select id="quota-history-window"></select>
+      </div>
+      <dl class="price-review-amounts quota-history-amounts">
+        <div><dt data-i18n="quotaHistory.used"></dt><dd id="quota-history-used"></dd></div>
+        <div><dt data-i18n="quotaHistory.reset"></dt><dd id="quota-history-reset"></dd></div>
+        <div><dt data-i18n="quotaHistory.forecast"></dt><dd id="quota-history-forecast"></dd></div>
+      </dl>
+      <figure id="quota-history-figure" class="quota-figure" hidden>
+        <svg id="quota-history-plot" viewBox="0 0 360 124" aria-hidden="true"></svg>
+        <figcaption class="row between"><time id="quota-history-start"></time><time id="quota-history-end"></time></figcaption>
+      </figure>
+      <p id="quota-history-note" class="price-review-note"></p>
+      <details id="quota-history-details" hidden>
+        <summary data-i18n="quotaHistory.samples"></summary>
+        <table aria-labelledby="quota-history-title">
+          <thead><tr><th scope="col" data-i18n="quotaHistory.sampleTime"></th><th scope="col" data-i18n="quotaHistory.used"></th></tr></thead>
+          <tbody id="quota-history-rows"></tbody>
+        </table>
+      </details>
+    </div>
+  </div>
+</dialog>
 
 <dialog id="cost-sessions" class="price-review" aria-labelledby="cost-sessions-title">
   <header class="row between price-review-head">

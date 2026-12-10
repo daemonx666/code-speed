@@ -1,6 +1,9 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strconv"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -10,9 +13,10 @@ import (
 )
 
 type SessionMessage struct {
-	Role string `json:"role"`
-	Text string `json:"text"`
-	Ms   int64  `json:"ms,omitzero"`
+	Anchor string `json:"anchor"`
+	Role   string `json:"role"`
+	Text   string `json:"text"`
+	Ms     int64  `json:"ms,omitzero"`
 }
 
 type sessionLog struct {
@@ -29,8 +33,12 @@ type sessionLog struct {
 	conversation bool
 	hasText      bool
 	messages     []SessionMessage
+	lastMessage  SessionMessage
 	lastWasEvent bool
-	claudeSeen   map[string]map[string]bool
+	lineNumber   int
+	claudeSeen   map[string]map[[sha256.Size]byte]bool
+	hits         []SessionMessageHit
+	moreHits     bool
 }
 
 func (l *sessionLog) activity(ms int64) {
@@ -58,11 +66,18 @@ func (l *sessionLog) matches() bool {
 	project := filterTerm(session.Project)
 	path := filterTerm(l.cwd)
 	projectMatch := strings.Contains(project, l.query.project) || strings.Contains(path, l.query.project)
+	if !projectMatch || (l.query.model != "" && !l.modelMatch) {
+		return false
+	}
+	if l.query.messages {
+		return len(l.hits) > 0
+	}
 	keywordMatch := l.keywordMatch || strings.Contains(project, l.query.keyword) || strings.Contains(path, l.query.keyword)
-	return l.inRange && projectMatch && (l.query.model == "" || l.modelMatch) && keywordMatch
+	return l.inRange && keywordMatch
 }
 
 func (l *sessionLog) line(b []byte) {
+	l.lineNumber++
 	kind := gjson.GetBytes(b, "type").Str
 	if l.src == usage.Codex {
 		switch kind {
@@ -155,32 +170,42 @@ func (l *sessionLog) message(role, text string, ms int64, id string, event bool)
 	}
 	l.recognized, l.hasText = true, true
 	l.activity(ms)
-	if l.query.keyword != "" && !l.keywordMatch {
-		l.keywordMatch = strings.Contains(filterTerm(text), l.query.keyword)
+	if !l.query.messages && l.query.keyword != "" && !l.keywordMatch {
+		l.keywordMatch = strings.Contains(strings.ToLower(text), l.query.keyword)
 	}
-	if !l.conversation {
+	if !l.conversation && !l.query.messages {
 		return
 	}
 	if id != "" && l.src == usage.ClaudeCode {
 		if l.claudeSeen == nil {
-			l.claudeSeen = map[string]map[string]bool{}
+			l.claudeSeen = map[string]map[[sha256.Size]byte]bool{}
 		}
 		if l.claudeSeen[id] == nil {
-			l.claudeSeen[id] = map[string]bool{}
+			l.claudeSeen[id] = map[[sha256.Size]byte]bool{}
 		}
-		if l.claudeSeen[id][text] {
+		digest := sha256.Sum256([]byte(text))
+		if l.claudeSeen[id][digest] {
 			return
 		}
-		l.claudeSeen[id][text] = true
+		l.claudeSeen[id][digest] = true
+	}
+	// Older Codex logs record the same visible message in two forms.
+	previous := l.lastMessage
+	if event != l.lastWasEvent && previous.Role == role && previous.Text == text {
+		return
 	}
 	m := SessionMessage{Role: role, Text: text, Ms: ms}
-	if len(l.messages) > 0 && event != l.lastWasEvent {
-		previous := l.messages[len(l.messages)-1]
-		// Older Codex logs record the same visible message in two forms.
-		if previous.Role == role && previous.Text == text {
-			return
-		}
+	l.lastMessage, l.lastWasEvent = m, event
+	if l.conversation {
+		m.Anchor = messageAnchor(l.lineNumber, role, text, ms)
+		l.messages = append(l.messages, m)
 	}
-	l.lastWasEvent = event
-	l.messages = append(l.messages, m)
+	if l.query.messages {
+		l.collectHit(role, text, ms)
+	}
+}
+
+func messageAnchor(line int, role, text string, ms int64) string {
+	digest := sha256.Sum256([]byte(role + "\x00" + strconv.FormatInt(ms, 10) + "\x00" + text))
+	return strconv.Itoa(line) + "-" + hex.EncodeToString(digest[:8])
 }

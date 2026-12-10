@@ -53,10 +53,11 @@ type Engine struct {
 	closed   map[usage.Source]string
 	restored map[usage.Source]map[string]bool // individually restored days, including gaps above closed
 	// active lists the agents being read; nil: every agent seen
-	active []usage.Source
-	agents map[string]usage.AgentState
-	quotas map[usage.Source]usage.Quota
-	last   *entry // the newest measured response
+	active       []usage.Source
+	agents       map[string]usage.AgentState
+	quotas       map[usage.Source]usage.Quota
+	quotaHistory quotaHistory
+	last         *entry // the newest measured response
 }
 
 // New returns an engine pricing with table and counting days in loc.
@@ -118,13 +119,14 @@ func (e *Engine) Response(r usage.Response) {
 	}
 }
 
-// Quota keeps the newest snapshot per source.
+// Quota keeps the newest snapshot and collects supported quota windows.
 func (e *Engine) Quota(q usage.Quota) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if old, ok := e.quotas[q.Source]; !ok || q.ObservedMs >= old.ObservedMs {
 		e.quotas[q.Source] = q
 	}
+	e.quotaHistory.record(q)
 }
 
 // Agent records a log file's latest state.
