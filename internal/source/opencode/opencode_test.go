@@ -145,7 +145,7 @@ func TestLegacyLayout(t *testing.T) {
 		t.Fatalf("responses = %v", s.Order)
 	}
 	r := s.Resp["opencode:m2"]
-	if r.Input != 13892 || r.CachedInput != 100 || r.Output != 363 || r.Reasoning != 10 || r.Model != "gpt-5.4" || r.Provider != "tuyoo" || r.Project != "proj" || r.StartMs != at(2) || r.EndMs != at(8) {
+	if r.Input != 13892 || r.CachedInput != 100 || r.Output != 363 || r.Reasoning != 10 || r.Model != "gpt-5.4" || r.Provider != "tuyoo" || r.Project != "proj" || r.StartMs != at(2) || r.EndMs != at(8) || r.RecordedMicro != 500_000 {
 		t.Errorf("m2 = %+v", r)
 	}
 	a := s.Agents[path+"#ses_a"]

@@ -23,7 +23,7 @@ import (
 type Alert struct {
 	Key    string       `json:"key"`
 	AtMs   int64        `json:"atMs"`
-	Kind   string       `json:"kind"` // quota, pace, budget, cost-jump, peak
+	Kind   string       `json:"kind"` // quota, pace, expiring, budget, cost-jump, peak, slow
 	Source usage.Source `json:"source,omitempty"`
 	Title  string       `json:"title"`
 	Body   string       `json:"body"`
@@ -36,6 +36,8 @@ type Checker struct {
 	fired  map[string]int64
 	recent []Alert
 
+	lastSlow map[string]int64 // per model and mode, the last slow alert
+
 	peakDay   string
 	peak      float64
 	lastPeak  int64
@@ -44,6 +46,9 @@ type Checker struct {
 
 const keepFor = 40 * 24 * time.Hour
 
+// slowEvery is how long a model's slow alert stays quiet once sent.
+const slowEvery = 3 * 60 * 60_000
+
 type state struct {
 	Fired  map[string]int64 `json:"fired"`
 	Recent []Alert          `json:"recent"`
@@ -51,7 +56,7 @@ type state struct {
 
 // New reads the state kept at path ("" keeps none).
 func New(path string) *Checker {
-	c := &Checker{path: path, fired: map[string]int64{}}
+	c := &Checker{path: path, fired: map[string]int64{}, lastSlow: map[string]int64{}}
 	if path == "" {
 		return c
 	}
@@ -144,6 +149,11 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 					Title: fmt.Sprintf(w.paceTitle, name),
 					Body:  fmt.Sprintf(w.paceBody, win.UsedPercent, w.duration(p.RunsOutInMs), w.duration(win.ResetsAtMs-now))})
 			}
+			if expiring(st.Alerts, q, win, now) {
+				fire(Alert{Key: "expiring:" + scope, Kind: "expiring", Source: q.Source,
+					Title: fmt.Sprintf(w.expiringTitle, name, 100-win.UsedPercent),
+					Body:  fmt.Sprintf(w.expiringBody, w.duration(win.ResetsAtMs-now))})
+			}
 		}
 	}
 
@@ -159,9 +169,12 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 					if kind == "month" {
 						title = w.budgetMonth
 					}
+					body := fmt.Sprintf(w.budgetBody, money(spent, st.Currency), money(b, st.Currency))
+					if st.Privacy {
+						body = "" // a notification can show on a shared screen
+					}
 					fire(Alert{Key: fmt.Sprintf("budget:%s:%s:%d", kind, scope, t), Kind: "budget",
-						Title: fmt.Sprintf(title, t),
-						Body:  fmt.Sprintf(w.budgetBody, money(spent, st.Currency), money(b, st.Currency))})
+						Title: fmt.Sprintf(title, t), Body: body})
 					if t == 100 {
 						mark(fmt.Sprintf("budget:%s:%s:80", kind, scope))
 					}
@@ -179,9 +192,37 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 		delta := s.Today.CostMicro - s.YesterdayCostMicro
 		percent := float64(delta) * 100 / float64(s.YesterdayCostMicro)
 		if delta > 0 && float64(delta) >= st.Alerts.CostJumpUSD*1e6 && percent >= st.Alerts.CostJumpPercent {
+			body := fmt.Sprintf(w.costJumpBody, money(s.Today.CostMicro, st.Currency), money(delta, st.Currency))
+			if st.Privacy {
+				body = ""
+			}
 			fire(Alert{Key: "cost-jump:" + s.Today.Date, Kind: "cost-jump",
-				Title: fmt.Sprintf(w.costJumpTitle, percent), Body: fmt.Sprintf(w.costJumpBody,
-					money(s.Today.CostMicro, st.Currency), money(delta, st.Currency))})
+				Title: fmt.Sprintf(w.costJumpTitle, percent), Body: body})
+		}
+	}
+
+	// a model slow over its last hour: at most every slowEvery per model
+	if st.Alerts.Slow {
+		if c.lastSlow == nil {
+			c.lastSlow = map[string]int64{}
+		}
+		for _, m := range s.Slow {
+			id := fmt.Sprintf("%s:%s:%v", m.Source, m.Model, m.Fast)
+			if now-c.lastSlow[id] < slowEvery {
+				continue
+			}
+			c.lastSlow[id] = now
+			name := m.Source.Label() + " · " + m.Model
+			if m.Fast {
+				name += " (fast)"
+			}
+			title := fmt.Sprintf(w.slowFirstTitle, name)
+			body := fmt.Sprintf(w.slowFirstBody, m.First/1000, m.Base.First50/1000)
+			if m.SlowerP > 0 {
+				title = fmt.Sprintf(w.slowTitle, name, m.SlowerP*100)
+				body = fmt.Sprintf(w.slowBody, m.Speed, m.Base.P50, m.N)
+			}
+			fire(Alert{Key: fmt.Sprintf("slow:%s:%d", id, now/60_000), Kind: "slow", Source: m.Source, Title: title, Body: body})
 		}
 	}
 
@@ -194,7 +235,11 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 		if st.Alerts.Peak && c.peakReady && s.Live >= 20 && s.Live >= c.peak*1.1 && now-c.lastPeak >= 30*60_000 {
 			c.lastPeak = now
 			key := fmt.Sprintf("peak:%s:%d", s.Today.Date, now/60_000)
-			fire(Alert{Key: key, Kind: "peak", Title: fmt.Sprintf(w.peakTitle, s.Live), Body: fmt.Sprintf(w.peakBody, c.peak)})
+			title := fmt.Sprintf(w.peakTitle, s.Live)
+			if st.SpeedTitles && engine.Tier(s.Live) > engine.Tier(c.peak) { // a higher tier reached today
+				title += " · " + engine.Title(s.Live, map[bool]string{true: "zh-CN", false: "en"}[w.zh])
+			}
+			fire(Alert{Key: key, Kind: "peak", Title: title, Body: fmt.Sprintf(w.peakBody, c.peak)})
 		}
 		c.peak = s.Live
 	}
@@ -212,6 +257,18 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 	return out
 }
 
+// expiringWithin is how close to its reset a long window's unused share
+// is worth a reminder.
+const expiringWithin = 24 * 60 * 60_000
+
+// expiring: a window of a day or more, with fresh data, resets within 24
+// hours and has at least the set share left.
+func expiring(a settings.Alerts, q usage.Quota, win usage.QuotaWindow, now int64) bool {
+	left := win.ResetsAtMs - now
+	return a.Expiring && win.WindowMinutes >= 24*60 && left > 0 && left <= expiringWithin &&
+		100-win.UsedPercent >= a.ExpiringPercent && !engine.QuotaStale(q.ObservedMs, win.ResetsAtMs, now)
+}
+
 func resetText(w lang, now, resetsAt int64) string {
 	if resetsAt <= 0 {
 		return ""
@@ -224,8 +281,11 @@ func money(micro int64, c settings.Currency) string { return c.Format(micro) }
 
 type lang struct {
 	quotaTitle, paceTitle, paceBody, resets string
+	expiringTitle, expiringBody             string
 	budgetDay, budgetMonth, budgetBody      string
 	peakTitle, peakBody                     string
+	slowTitle, slowBody                     string
+	slowFirstTitle, slowFirstBody           string
 	costJumpTitle, costJumpBody             string
 	fiveHour, sevenDay, month               string
 	minutes, hours, days                    string
@@ -237,18 +297,24 @@ func words(l string) lang {
 		return lang{
 			quotaTitle: "%s 额度已用 %.0f%%", paceTitle: "%s 额度按当前速度会提前用完",
 			paceBody: "已用 %.0f%%，预计 %s后用完，%s后才重置", resets: "%s后重置",
+			expiringTitle: "%s 额度还剩 %.0f%% 没用", expiringBody: "%s后重置，未用的部分不会保留",
 			budgetDay: "今日费用已达预算的 %d%%", budgetMonth: "本月费用已达预算的 %d%%", budgetBody: "已花 %s（预算 %s，按 API 价格）",
 			costJumpTitle: "今日估算费用较昨日同期上升 %.0f%%", costJumpBody: "今日 %s，增加 %s",
 			peakTitle: "新的速度纪录：%.0f tok/s", peakBody: "今日之前最高 %.0f tok/s",
+			slowTitle: "%s 最近 1 小时比平时慢 %.0f%%", slowBody: "中位 %.0f tok/s，平时 %.0f tok/s（%d 次回复）",
+			slowFirstTitle: "%s 最近 1 小时首 token 明显变慢", slowFirstBody: "中位 %.1f 秒，平时 %.1f 秒",
 			fiveHour: "5 小时", sevenDay: "每周", month: "每月", minutes: "%d 分钟", hours: "%d 小时 %d 分", days: "%d 天 %d 小时", zh: true,
 		}
 	}
 	return lang{
 		quotaTitle: "%s quota at %.0f%%", paceTitle: "%s quota will run out before it resets",
 		paceBody: "%.0f%% used; at this pace it runs out in %s, and resets in %s", resets: "Resets in %s",
+		expiringTitle: "%s quota: %.0f%% still unused", expiringBody: "Resets in %s; what's left doesn't carry over",
 		budgetDay: "Today's spend reached %d%% of the budget", budgetMonth: "This month's spend reached %d%% of the budget", budgetBody: "%s spent of %s (API price)",
 		costJumpTitle: "Estimated cost up %.0f%% vs yesterday at this hour", costJumpBody: "Today %s, up %s",
 		peakTitle: "New speed record: %.0f tok/s", peakBody: "Today's best before was %.0f tok/s",
+		slowTitle: "%s: %.0f%% slower than usual this past hour", slowBody: "Median %.0f tok/s, usually %.0f tok/s (%d replies)",
+		slowFirstTitle: "%s: first content much slower this past hour", slowFirstBody: "Median %.1fs, usually %.1fs",
 		fiveHour: "5-hour", sevenDay: "weekly", month: "monthly", minutes: "%d min", hours: "%dh %dm", days: "%dd %dh",
 	}
 }

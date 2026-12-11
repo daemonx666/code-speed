@@ -21,10 +21,11 @@ type uiMessage struct {
 }
 
 type apiReqInfo struct {
-	TokensIn    *int64 `json:"tokensIn"`
-	TokensOut   *int64 `json:"tokensOut"`
-	CacheWrites int64  `json:"cacheWrites"`
-	CacheReads  int64  `json:"cacheReads"`
+	TokensIn    *int64  `json:"tokensIn"`
+	TokensOut   *int64  `json:"tokensOut"`
+	CacheWrites int64   `json:"cacheWrites"`
+	CacheReads  int64   `json:"cacheReads"`
+	Cost        float64 `json:"cost"`
 }
 
 type apiEntry struct {
@@ -137,6 +138,7 @@ func readTaskA(k kind, id, uiPath, apiPath, metaPath, project string) []usage.Re
 				Output:      tout,
 			},
 		}
+		r.RecordUSD(in.Cost)
 		var a *apiEntry
 		if paired && i < len(asst) {
 			a = &asst[i]

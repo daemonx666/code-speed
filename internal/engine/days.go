@@ -17,6 +17,8 @@ type Agg struct {
 	// average speed is one over the other
 	MeasuredOut int64 `json:"measuredOut,omitempty"`
 	MeasuredMs  int64 `json:"measuredMs,omitempty"`
+	// Recorded counts the responses whose tool logged its own cost
+	Recorded int64 `json:"recorded,omitempty"`
 }
 
 // AvgSpeed is output tok/s over the measured responses, 0 when none.
@@ -39,6 +41,9 @@ func (a *Agg) apply(e *entry, sign int64) {
 	} else {
 		a.Unpriced += sign
 	}
+	if e.r.RecordedMicro > 0 {
+		a.Recorded += sign
+	}
 	if e.r.Measured() {
 		s, en, _ := e.r.Interval()
 		a.MeasuredOut += sign * e.r.Output
@@ -54,6 +59,7 @@ func (a *Agg) sub(o *Agg) {
 	a.Unpriced -= o.Unpriced
 	a.MeasuredOut -= o.MeasuredOut
 	a.MeasuredMs -= o.MeasuredMs
+	a.Recorded -= o.Recorded
 }
 
 // add sums o into a.
@@ -64,6 +70,7 @@ func (a *Agg) add(o *Agg) {
 	a.Unpriced += o.Unpriced
 	a.MeasuredOut += o.MeasuredOut
 	a.MeasuredMs += o.MeasuredMs
+	a.Recorded += o.Recorded
 }
 
 // Hour is one hour of a day for one agent.
@@ -80,6 +87,16 @@ type modelKey struct {
 	Source usage.Source
 	Model  string
 }
+
+// distKey splits a model's speed spread by mode: fast requests (Claude
+// Code's and Codex's fast/priority mode) are a row of their own.
+type distKey struct {
+	Source usage.Source
+	Model  string
+	Fast   bool
+}
+
+func (k distKey) model() modelKey { return modelKey{k.Source, k.Model} }
 
 // effortKey is a reasoning effort as one agent asked for it.
 type effortKey struct {
@@ -101,14 +118,24 @@ type day struct {
 	byProject map[projectKey]*Agg
 	byEffort  map[effortKey]*Agg
 	hours     map[usage.Source]*[24]Hour
-	dists     map[modelKey]*Dist // speed and first-content spread
-	peak      float64            // highest live rate seen while running
+	dists     map[distKey]*Dist // speed and first-content spread
+	peak      float64           // highest live rate seen while running
+	// fast is the fast-mode share of byModel; the rest is standard.
+	// modeTracked: the day was counted by a version that keeps fast (days
+	// from older history files have no split, and count as standard)
+	fast        map[modelKey]*Agg
+	modeTracked bool
+	// busy is, per agent, how many requests were generating in each
+	// minute of the day; untimed counts the requests without a timed span
+	busy    map[usage.Source]*[1440]uint16
+	untimed map[usage.Source]int64
 }
 
 func newDay(date string) *day {
 	return &day{date: date, bySource: map[usage.Source]*Agg{}, byModel: map[modelKey]*Agg{},
 		byProject: map[projectKey]*Agg{}, byEffort: map[effortKey]*Agg{}, hours: map[usage.Source]*[24]Hour{},
-		dists: map[modelKey]*Dist{}}
+		dists: map[distKey]*Dist{}, fast: map[modelKey]*Agg{}, modeTracked: true,
+		busy: map[usage.Source]*[1440]uint16{}, untimed: map[usage.Source]int64{}}
 }
 
 func get[K comparable](m map[K]*Agg, k K) *Agg {
@@ -129,16 +156,21 @@ func (d *day) apply(e *entry, sign int64, loc *time.Location) {
 	}
 	mk := modelKey{e.r.Source, model}
 	get(d.byModel, mk).apply(e, sign)
-	dist := d.dists[mk]
+	if e.r.Fast {
+		get(d.fast, mk).apply(e, sign)
+	}
+	dk := distKey{e.r.Source, model, e.r.Fast}
+	dist := d.dists[dk]
 	if dist == nil {
 		dist = &Dist{}
 	}
 	if dist.apply(e.r, sign) {
-		d.dists[mk] = dist
+		d.dists[dk] = dist
 	}
 	if len(dist.Speed) == 0 && len(dist.TTFT) == 0 {
-		delete(d.dists, mk)
+		delete(d.dists, dk)
 	}
+	d.applyBusy(e.r, sign, loc)
 	proj := e.r.Project
 	if proj == "" {
 		proj = "—"
@@ -175,6 +207,13 @@ type dayJSON struct {
 	Hours    map[usage.Source]*[24]Hour `json:"hours,omitempty"`
 	Dists    []keyedDist                `json:"dists,omitempty"`
 	Peak     float64                    `json:"peak,omitempty"`
+	// appended later; versions before them ignore these fields. Fast
+	// spreads are kept apart from Dists so an older version reading the
+	// file doesn't take a fast spread for the model's standard one.
+	ModeTracked bool                  `json:"modeTracked,omitempty"`
+	Fast        []keyedAgg            `json:"fast,omitempty"`
+	FastDists   []keyedDist           `json:"fastDists,omitempty"`
+	Busy        map[usage.Source]busy `json:"busy,omitempty"`
 }
 
 type keyedDist struct {
@@ -201,7 +240,33 @@ func (d *day) MarshalJSON() ([]byte, error) {
 		j.Efforts = append(j.Efforts, keyedAgg{k.Source, k.Effort, *a})
 	}
 	for k, x := range d.dists {
-		j.Dists = append(j.Dists, keyedDist{k.Source, k.Model, *x})
+		if k.Fast {
+			j.FastDists = append(j.FastDists, keyedDist{k.Source, k.Model, *x})
+		} else {
+			j.Dists = append(j.Dists, keyedDist{k.Source, k.Model, *x})
+		}
+	}
+	j.ModeTracked = d.modeTracked
+	for k, a := range d.fast {
+		if a.Requests != 0 {
+			j.Fast = append(j.Fast, keyedAgg{k.Source, k.Model, *a})
+		}
+	}
+	for src, m := range d.busy {
+		if b := packBusy(m, d.untimed[src]); b.Runs != nil || b.Untimed != 0 {
+			if j.Busy == nil {
+				j.Busy = map[usage.Source]busy{}
+			}
+			j.Busy[src] = b
+		}
+	}
+	for src, n := range d.untimed {
+		if _, ok := j.Busy[src]; !ok && n != 0 {
+			if j.Busy == nil {
+				j.Busy = map[usage.Source]busy{}
+			}
+			j.Busy[src] = busy{Untimed: n}
+		}
 	}
 	return json.Marshal(j)
 }
@@ -232,7 +297,24 @@ func (d *day) UnmarshalJSON(b []byte) error {
 	}
 	for _, x := range j.Dists {
 		dist := x.Dist
-		d.dists[modelKey{x.Source, x.Name}] = &dist
+		d.dists[distKey{x.Source, x.Name, false}] = &dist
+	}
+	for _, x := range j.FastDists {
+		dist := x.Dist
+		d.dists[distKey{x.Source, x.Name, true}] = &dist
+	}
+	d.modeTracked = j.ModeTracked
+	for _, x := range j.Fast {
+		a := x.Agg
+		d.fast[modelKey{x.Source, x.Name}] = &a
+	}
+	for src, b := range j.Busy {
+		if m, ok := b.unpack(); ok {
+			d.busy[src] = m
+		}
+		if b.Untimed != 0 {
+			d.untimed[src] = b.Untimed
+		}
 	}
 	for k, h := range j.Hours {
 		if h != nil {

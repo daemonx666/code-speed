@@ -22,13 +22,16 @@
 | --- | --- |
 | **速度** | 所有 Agent 合计的实时输出速度（最近 3 秒的 tok/s，按 Agent 分色堆叠）及按 API 价格折算的每小时费用、每个会话的近期速度、今日平均和峰值，以及最近一次回复的速度和首 token 时间。macOS 上实时速度直接显示在菜单栏图标旁边。 |
 | **用量与费用** | Token（输入、缓存读、缓存写、输出）、缓存命中率、请求数和按 API 价格折算的费用，可按**日、周、月、年、全部**查看，图表按小时、天或月展示（带纵轴和均值线），可**按应用、模型、项目**拆分，并与上一周期对比。点击柱子可把下方表格限定到那一天、那一小时或那个月；表格支持排序和筛选。 |
-| **各模型速度** | 任意时段内，每个模型的输出速度：从慢的 10% 到快的 10% 画成一条带，标出中位数；以及首字时间的中位数和 P95，按速度排序。按天保存为很小的直方图，一年也只有几百 KB。 |
+| **各模型速度** | 任意时段内，每个模型的输出速度：从慢的 10% 到快的 10% 画成一条带，标出中位数；以及首字时间的中位数和 P95，按速度排序；每个模型都和「平时」对比（同一模型前 14 天：「快 12%」，相差 5% 以内为「持平」），Fast 模式的请求单独成行。按天保存为很小的直方图，一年也只有几百 KB。 |
+| **并发与时长** | 任意时段内 Agent 生成中的时长、两个以上同时生成的时长，以及最多同时和平均同时的请求数，按小时或按天，可看全部或单个工具。用量也可以**按模式**（标准、Fast）拆分。 |
 | **按推理强度** | 任意时段内，按每次请求的推理强度（Codex 的 `low` … `xhigh`、Claude Code 的 effort 等级）拆分用量、速度和费用，按 Agent 分开。 |
-| **悬浮球** | 可选的小窗口，始终在最上层，所有桌面空间和全屏 App 上都在：实时速度、今日费用、按 Agent 颜色画的圆环，服务商出故障时还有一个小圆点。可以拖到任意位置，会记住。 |
+| **悬浮球** | 可选的小窗口，始终在最上层，所有桌面空间和全屏 App 上都在：实时速度、今日费用、按 Agent 颜色画的圆环，服务商出故障时还有一个小圆点。可以拖到任意位置，会记住。也可以换成**边缘停靠条**：贴在屏幕左边或右边的细条，鼠标停留时展开成卡片。可选在实时速度旁显示段位称号（散步、冲刺……超光速）。 |
+| **隐私模式** | 一个开关（设置、托盘菜单或快捷键）在所有地方隐藏金额、项目名、会话标题和路径，适合共享屏幕和录屏；菜单栏只留图标，通知里不带金额。 |
+| **分享** | 年度回顾导出为 1080×1350 的 PNG（可复制或保存，不含项目名，费用只在勾选后显示）；GitHub 个人主页卡片导出为静态 SVG，最多 4 项；活跃日历导出为 PNG 或 SVG。都保存到「下载」，不覆盖已有文件。 |
 | **服务状态** | Claude、OpenAI、GitHub、Cursor、xAI、Google Gemini、DeepSeek、Moonshot、MiniMax、Factory、Windsurf、Augment、Mistral、Groq、Fireworks、OpenRouter 的状态页快捷入口；有公开数据的，每 10 分钟读取当前状态和今日事件（默认开启，可在设置里关闭；访问不到的会在 10 分钟后重试，之后间隔逐步拉长，最长 6 小时）。默认跟随你在用的 Agent。 |
 | **活跃度** | 53 周的日历，显示哪些天用过 Agent，以及当前连续天数、最长连续、活跃天数和最高的一天。 |
 | **会话** | 今天或近 7 天的会话及其汇总；点开可查看每次请求的 token、速度、首 token 时间和费用（从该会话自己的日志重新读取）。 |
-| **提醒** | 额度达到 80% / 95%、额度会在重置前用完、当日或当月费用达到预算的 80% / 100%，以及（需开启）新的速度纪录时发桌面通知；每个额度窗口、每天或每月只提醒一次。 |
+| **提醒** | 额度达到 80% / 95%、额度会在重置前用完、（需开启）周额度 24 小时内重置但还剩很多、当日或当月费用达到预算的 80% / 100%，（需开启）新的速度纪录，以及（需开启）某个模型最近 1 小时明显慢于平时，发桌面通知；每个额度窗口、每天或每月只提醒一次（变慢提醒同一模型 3 小时一次）。 |
 | **预算、货币、导出** | 每日和每月预算，概览里显示进度；费用可按美元或其他 12 种货币显示（汇率自己设）；可按天 × 应用 × 模型导出 CSV 或 JSON 到“下载”目录。 |
 | **系统** | 只运行一个实例（再次打开会显示面板）、开机自启（LaunchAgent、注册表 Run 键、XDG autostart）、全局快捷键打开面板、可选的每日更新检查（GitHub Releases，可原地安装更新：下载、按发布页 SHA-256 校验、替换、重启；也可以设为自动）、可选的每日价格表更新，以及应用内的自定义价格编辑器。 |
 | **日志目录** | 可以为每个 Agent 添加更多日志目录，添加更多主目录（其他用户的、挂载的机器、备份，会像你自己的主目录一样查找），Windows 上还能读取 WSL 里的 Agent。修改某个 Agent 的目录后会重新读取一次它的历史。 |
@@ -36,8 +39,15 @@
 | **上下文** | 每个活跃会话的上下文占用（已用 / 上限）。 |
 | **Skill 与 MCP** | 所有 agent 共用一个 skill 和 MCP server 库，在单独的窗口里管理（托盘菜单或设置页进入）：导入各 agent 已有的，勾选每项要给哪些 agent（以及哪些项目），code-speed 按各 agent 自己的位置和格式写入（`~/.claude.json`、Codex 的 `config.toml`、Goose 的 `config.yaml` 等），保留文件里的其他内容、注释和顺序。取消勾选就会移除；你在某个 agent 里改过的条目，在你选择之前不会被覆盖。每次改动前都会备份，可以还原。终端里可以用 `code-speed library` 查看。 |
 | **额度** | Claude 的 5 小时和每周额度（通过 Claude Code 状态栏，需手动开启）、Codex 的 5 小时和每周额度、Grok Build 的额度，以及 Cursor 的每月包含用量（开启 Cursor 后），附重置时间和**消耗配速**：用得比时间进度快还是慢，以及按当前速度何时用完。 |
+| **额度历史** | 点额度卡片可看当前窗口的使用曲线和每次读数，以及过去 31 天每个窗口的峰值、用量、费用和窗口之间的空闲；提前重置的窗口会标出来。过去的窗口从这个版本起才开始记录。 |
+| **缓存倒计时** | 空闲的 Claude 会话行上显示提示缓存还有多久失效（5 分钟或 1 小时档），过期后划掉：再发请求前就知道会不会按全价重新写缓存。 |
+| **会话搜索** | ⌘K / Ctrl+K 在所有 Agent 的会话消息里搜索，点结果查看上下文。 |
+| **费用变化归因** | 点今日费用，看和上一周期相比，费用的增减来自哪个项目、模型或工具。 |
+| **费用口径与账单对账** | 费用可以按 token 计算（默认）、有记录就用工具日志里记的费用（Pi、Cline / Roo / Kilo、OpenCode），或只用记录的费用；请求明细同时显示两者和差额。还可以导入服务商的费用 CSV（需要日期、模型、费用三列），按日期 × 模型对比账单和本机估算，并一键换算成按时间段生效的倍率。账单只用于对比，不改用量数据。 |
+| **项目改名** | 统计页按项目的表格里可以给项目换个显示名（按文件夹名记，悬停可见原名），会话页和 `code-speed stats … project` 也用这个名字。 |
+| **iCloud 同步（macOS）** | 同一 Apple ID 的多台 Mac 通过 iCloud Drive 合并每日用量汇总，统计页可按设备查看；会话、密钥和设置留在本机。 |
 
-每个 Agent 在面板里都有固定的颜色。设置里可以选择语言（English、简体中文或跟随系统）、菜单栏显示内容（实时速度、速度 + 今日费用、今日费用或仅图标）、外观、读取哪些 Agent、它们的排列顺序，以及概览里隐藏哪些（仍计入总数）。仍在写入的回复会单独标出，因为它们的数字还可能变化。
+每个 Agent 在面板里都有固定的颜色。设置里可以选择语言（English、简体中文或跟随系统）、菜单栏显示内容（实时速度、速度 + 今日费用、今日费用、仅图标，或自选最多 3 项）、外观、读取哪些 Agent、它们的排列顺序，以及概览里隐藏哪些（仍计入总数）。仍在写入的回复会单独标出，因为它们的数字还可能变化。
 
 ### 支持的 Agent
 
@@ -56,6 +66,7 @@
 | Antigravity | `~/.gemini/antigravity*/conversations/*.db`，只读 | ✓ | ✓ | — | — |
 | Qoder、Qoder CLI | Qoder 的 `local.db`；`~/.qoder/projects` | ✓ | ✓ | ✓ | — |
 | WorkBuddy、WorkBuddy AI | `~/.workbuddy/projects`、`~/.workbuddy-ai/projects` | ✓ | ✓ | — | — |
+| CodeBuddy | `~/.codebuddy/projects`（`CODEBUDDY_CONFIG_DIR`），格式同 WorkBuddy | ✓ | ✓ | — | — |
 | ZCode | `~/.zcode/cli/db/db.sqlite`，只读 | ✓ | ✓ | — | — |
 | Hermes Agent | `~/.hermes/logs`（`HERMES_HOME`） | ✓ | ✓ | — | — |
 | OpenClaw | `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` | ✓ | ✓ | — | — |
@@ -118,11 +129,12 @@ scoop install code-speed
 同一个二进制也是命令行工具：
 
 ```
-code-speed            打开 App（纯终端版会运行 watch）
+code-speed            打开 App（纯终端版在终端里打开终端界面，没有终端时运行 watch）
+code-speed tui        全屏终端界面：概览、统计、模型速度、额度、会话
 code-speed watch      单行实时刷新，每秒一次
 code-speed today      今日用量和费用，按 Agent、模型拆分
 code-speed week       最近 7 天
-code-speed stats [day|week|month|year|all] [agent|model|project]
+code-speed stats [day|week|month|year|all] [agent|model|project|effort|mode]
 code-speed claude-quota on|off|status
 code-speed quota      订阅额度和重置时间
 code-speed json       以上全部，输出为一个 JSON 快照
@@ -144,7 +156,7 @@ By agent
 ## 插件、自定义价格与 API Key
 
 - **插件。** 不用重新编译就能接入 code-speed 还不认识的 Agent：在插件目录放一个带 `plugin.json` 的文件夹。`jsonl` 插件只需声明哪些日志行是回复、模型/时间/token 在哪个字段（不写代码）；`command` 插件是任意语言写的程序，输出 JSON 行（回复、额度、会话），因为会运行代码，默认关闭、需在设置里开启。见 [docs/plugins.md](docs/plugins.md) 和 [examples/plugins](examples/plugins)；`code-speed plugin test <目录>` 可以检查插件。
-- **自定义价格。** `custom-prices.json` 可新增或覆盖模型价格（API 中转站自己的模型名、私有部署），也可以按 Agent 或 provider 设置折扣倍率（例如中转站按官方价 30% 收费）。`code-speed prices` 查看当前状态。
+- **自定义价格。** `custom-prices.json` 可新增或覆盖模型价格（API 中转站自己的模型名、私有部署），也可以按 Agent 或 provider 设置折扣倍率（例如中转站按官方价 30% 收费），倍率还可以按时间段分别设置（按请求结束时间匹配，例如某个月的促销价）。改了价格或倍率后，用「重新计价」按新价格重算已统计的日子。`code-speed prices` 查看当前状态。
 - **API Key、中转站与云平台。** Claude Code 和 Codex 无论用订阅、API Key、中转站（`ANTHROPIC_BASE_URL`、Codex 的 `model_provider`）、Bedrock 还是 Vertex，写出的日志格式都一样，所以速度、用量、上下文和费用照常统计；中转站自定义的模型名需要在自定义价格里补上价格。
 
 ## 数字是怎么算的
@@ -183,7 +195,7 @@ code-speed 不代理 Agent 的 API 请求，只读取 Agent 自己写的日志�
 | 常驻 | 约 16 MB（终端版）、约 60 MB（App，另有系统 WebView 自己的进程）；CPU 约 0% |
 | 历史文件 | 7 个月约 85 KB |
 
-二进制里约 6 MB 是 OpenCode 和 Cursor 需要的纯 Go SQLite 读取库，约 2 MB 是 Cursor 用到的 HTTPS 客户端。
+二进制里约 6 MB 是 OpenCode 和 Cursor 需要的纯 Go SQLite 读取库，约 2 MB 是 Cursor 用到的 HTTPS 客户端；终端界面（Bubble Tea、Lip Gloss）约增加 1.2 MB。
 
 所有系统都用同一种轮询方式，不依赖文件系统事件：每秒检查最近 15 分钟内有改动的少数文件，每 10 秒扫描一次新文件，每 5 秒读取一次数据库。
 
@@ -248,6 +260,9 @@ internal/update     新版本检查和原地安装
 internal/library    Skill 与 MCP 库：各 agent 的位置、应用、备份；mcpfmt：各 agent 的 MCP 格式
 internal/edit       保留格式地修改 JSON、TOML、YAML（移植自 magpie）
 internal/cli        命令和格式化
+internal/tui        终端界面（code-speed tui）
+internal/share      年度回顾、GitHub 卡片和活跃日历的 SVG
+internal/privacy    隐私模式下对面板数据的遮盖
 build/              图标、Info.plist、.desktop、nfpm、NSIS 安装脚本、devui
 packaging/          Homebrew cask、Scoop、winget 和 AUR 清单（render.sh）
 ```

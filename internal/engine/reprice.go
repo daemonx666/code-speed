@@ -125,6 +125,12 @@ func (d *day) sourcePrices(src usage.Source, next *day) ([]priceUpdate, string) 
 	if !ok {
 		return nil, "efforts_differ"
 	}
+	if d.modeTracked { // older days have no fast split to reprice
+		updates, ok = matchPrices(updates, d.fast, next.fast, func(k modelKey) bool { return k.Source == src })
+		if !ok {
+			return nil, "modes_differ"
+		}
+	}
 	oldHours, newHours := d.hours[src], next.hours[src]
 	if oldHours == nil || newHours == nil {
 		return nil, "hours_unavailable"

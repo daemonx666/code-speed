@@ -17,10 +17,11 @@ type sessionFile struct {
 			Provider string `json:"provider"`
 		} `json:"modelInfo"`
 		Metrics *struct {
-			InputTokens      int64 `json:"inputTokens"`
-			OutputTokens     int64 `json:"outputTokens"`
-			CacheReadTokens  int64 `json:"cacheReadTokens"`
-			CacheWriteTokens int64 `json:"cacheWriteTokens"`
+			InputTokens      int64   `json:"inputTokens"`
+			OutputTokens     int64   `json:"outputTokens"`
+			CacheReadTokens  int64   `json:"cacheReadTokens"`
+			CacheWriteTokens int64   `json:"cacheWriteTokens"`
+			Cost             float64 `json:"cost"`
 		} `json:"metrics"`
 	} `json:"messages"`
 }
@@ -64,6 +65,7 @@ func readSessionB(k kind, stem, path string) []usage.Response {
 		if start > 0 && start <= m.Ts {
 			r.StartMs = start
 		}
+		r.RecordUSD(m.Metrics.Cost)
 		if m.ModelInfo != nil {
 			r.Model, r.Provider = m.ModelInfo.ID, m.ModelInfo.Provider
 		}

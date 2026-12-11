@@ -7,6 +7,7 @@ import (
 
 	"github.com/daemonx666/code-speed/internal/cli"
 	_ "github.com/daemonx666/code-speed/internal/sources"
+	_ "github.com/daemonx666/code-speed/internal/tui" // code-speed tui
 )
 
 // version is set at build time: -ldflags "-X main.version=v1.2.3".

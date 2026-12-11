@@ -42,6 +42,10 @@ type Engine struct {
 	order          []string
 	next           int
 	recent         map[string]*entry // ended within the retention window
+	lastHour       map[string]*entry // measured, ended within slowWindowMs
+	slow           []SlowModel       // as of slowAt
+	usualNow       *Usual
+	slowAt         int64
 	days           map[string]*day
 	archiveVersion uint64 // changes when existing archive data or cutoffs change
 	openSince      int64
@@ -62,7 +66,7 @@ type Engine struct {
 
 // New returns an engine pricing with table and counting days in loc.
 func New(table *pricing.Table, loc *time.Location) *Engine {
-	return &Engine{prices: table, loc: loc, known: map[string]*entry{}, recent: map[string]*entry{},
+	return &Engine{prices: table, loc: loc, known: map[string]*entry{}, recent: map[string]*entry{}, lastHour: map[string]*entry{},
 		closed: map[usage.Source]string{},
 		days:   map[string]*day{}, agents: map[string]usage.AgentState{}, quotas: map[usage.Source]usage.Quota{}}
 }
@@ -114,6 +118,11 @@ func (e *Engine) Response(r usage.Response) {
 	}
 	e.dayFor(date).apply(en, 1, e.loc)
 	e.recent[r.Key] = en
+	if r.Measured() {
+		e.lastHour[r.Key] = en
+	} else {
+		delete(e.lastHour, r.Key)
+	}
 	if r.Measured() && (e.last == nil || r.EndMs >= e.last.r.EndMs) {
 		e.last = en
 	}
@@ -141,6 +150,11 @@ func (e *Engine) prune(nowMs int64) {
 	for k, en := range e.recent {
 		if en.r.EndMs < nowMs-retentionMs {
 			delete(e.recent, k)
+		}
+	}
+	for k, en := range e.lastHour {
+		if en.r.EndMs < nowMs-slowWindowMs {
+			delete(e.lastHour, k)
 		}
 	}
 	for k, a := range e.agents {

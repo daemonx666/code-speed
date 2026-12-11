@@ -46,9 +46,18 @@ var trayColorICO []byte
 var appIcon []byte
 
 // the tray menu's words
-var menuText = map[string][4]string{
-	settings.LangEN: {"Open Code Speed", "Quit", "Floating speed orb", "Skills & MCP…"},
-	settings.LangZH: {"打开 Code Speed", "退出", "悬浮球", "Skill 与 MCP…"},
+var menuText = map[string][5]string{
+	settings.LangEN: {"Open Code Speed", "Quit", "Floating speed orb", "Skills & MCP…", "Privacy mode"},
+	settings.LangZH: {"打开 Code Speed", "退出", "悬浮球", "Skill 与 MCP…", "隐私模式"},
+}
+
+// togglePrivacy turns privacy mode on or off and saves it.
+func togglePrivacy(svc *service.Service) {
+	st := svc.Settings()
+	st.Privacy = !st.Privacy
+	if err := svc.UpdateSettings(st); err != nil {
+		log.Println("privacy:", err)
+	}
 }
 
 // instanceID is the single instance lock's id.
@@ -65,6 +74,7 @@ func Run(version string) error {
 		openItem *application.MenuItem
 		quitItem *application.MenuItem
 		orbItem  *application.MenuItem
+		privItem *application.MenuItem
 		libItem  *application.MenuItem
 		mu       sync.Mutex
 		pageLang = os.Getenv("LANG") // until the panel tells its own
@@ -82,6 +92,7 @@ func Run(version string) error {
 		application.InvokeAsync(func() {
 			openItem.SetLabel(t[0])
 			orbItem.SetLabel(t[2])
+			privItem.SetLabel(t[4])
 			libItem.SetLabel(t[3])
 			quitItem.SetLabel(t[1])
 		})
@@ -193,6 +204,7 @@ func Run(version string) error {
 	OpenPanel = func() { application.InvokeAsync(tray.ShowWindow) }
 	ob := newOrb(app, svc)
 	PlaceOrb = ob.place
+	OpenDock = ob.openDock
 	// WebView2's failed processes are mended, not left white (Windows)
 	md := newMender(app)
 	md.watch(panel)
@@ -205,6 +217,7 @@ func Run(version string) error {
 			log.Println("orb:", err)
 		}
 	})
+	privItem = menu.AddCheckbox(t[4], svc.Settings().Privacy).OnClick(func(*application.Context) { togglePrivacy(svc) })
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		ob.apply(svc.Settings().Orb)
 	})
@@ -253,16 +266,36 @@ func Run(version string) error {
 		}
 	}
 	bindShortcut(svc.Settings())
+	// and the privacy one turns privacy mode on and off
+	var privacyKey string
+	bindPrivacy := func(st settings.Settings) {
+		if privacyKey == st.PrivacyShortcut {
+			return
+		}
+		if privacyKey != "" {
+			app.GlobalShortcut.Unregister(privacyKey)
+		}
+		privacyKey = ""
+		if st.PrivacyShortcut != "" {
+			if err := app.GlobalShortcut.Register(st.PrivacyShortcut, func() { go togglePrivacy(svc) }); err != nil {
+				log.Println("privacy shortcut:", err)
+				return
+			}
+			privacyKey = st.PrivacyShortcut
+		}
+	}
+	bindPrivacy(svc.Settings())
 	lastStatusCheck := svc.Settings().StatusCheck
 	svc.OnSettings = func(st settings.Settings) {
 		ob.apply(st.Orb)
-		application.InvokeAsync(func() { orbItem.SetChecked(st.Orb.On) })
+		application.InvokeAsync(func() { orbItem.SetChecked(st.Orb.On); privItem.SetChecked(st.Privacy) })
 		if st.StatusCheck && !lastStatusCheck {
 			go svc.CheckStatus(context.Background(), true)
 		}
 		lastStatusCheck = st.StatusCheck
 		relabel()
 		bindShortcut(st)
+		bindPrivacy(st)
 		go svc.CheckUpdate(context.Background())
 		if st.PriceSync && svc.PriceSyncDue(time.Now()) {
 			go svc.SyncPrices(context.Background(), false)
@@ -349,6 +382,9 @@ func Run(version string) error {
 			tooltip := cli.Line(s)
 			if label != "" && runtime.GOOS != "darwin" {
 				tooltip = label + "\n" + tooltip
+			}
+			if st.Privacy {
+				tooltip = "Code Speed"
 			}
 			tray.SetTooltip(tooltip)
 

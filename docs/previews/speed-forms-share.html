@@ -1,0 +1,429 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样稿 · 规格②③④ 速度质量、界面形态、分享导出</title>
+<link rel="stylesheet" href="../../internal/gui/assets/app.css">
+<style>
+  /* 样稿页面框架，不进入产品 */
+  html, body { user-select: text; }
+  .board { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; align-items: flex-start; }
+  .board > h1 { flex-basis: 100%; margin: 8px 0 0; font-size: 16px; }
+  .board > p.lead { flex-basis: 100%; margin: -12px 0 0; color: var(--fg-2); font-size: 12px; }
+  .frame { width: 400px; flex: none; }
+  .frame.wide { width: auto; }
+  .frame > .cap { font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+  .frame > .cap b { color: var(--accent); font-weight: 650; }
+  .panel { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  .new { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .price-review.mock { position: static; display: flex; flex-direction: column; width: 100%; max-height: none; box-shadow: none; }
+  .theme-toggle { position: fixed; right: 16px; top: 12px; z-index: 5; }
+  .note { font-size: 11px; color: var(--fg-2); margin: 6px 0 0; line-height: 1.5; }
+  .shot { display: block; border-radius: 8px; box-shadow: var(--shadow); }
+
+  /* —— 新增元素的样式（实现时并入 app.css）—— */
+  /* ② 对比平时 */
+  .speed-row.vs { grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) auto 34px 48px; }
+  .vs-chip { font-size: 10px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .vs-chip.up { color: var(--green); }
+  .vs-chip.down { color: var(--red); }
+  .vs-chip.flat, .vs-chip.na { color: var(--muted); }
+  .vs-head { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) auto 34px 48px; gap: 8px; font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+  .vs-head span:nth-child(n+3) { text-align: right; }
+  .mode-tag { font-size: 9px; padding: 0 5px; border-radius: 99px; background: rgba(180,83,9,.12); color: var(--amber); margin-left: 4px; flex: none; }
+  .slow-tag { font-size: 9px; padding: 0 5px; border-radius: 99px; background: rgba(214,69,69,.12); color: var(--red); margin-left: 4px; flex: none; }
+  /* ② 并发 */
+  .conc-bars { height: 72px; display: flex; align-items: flex-end; gap: 2px; margin-top: 8px; }
+  .conc-bars i { flex: 1; background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 2px 2px 0 0; position: relative; }
+  .conc-bars i b { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 2px 2px 0 0; opacity: 1; }
+  .conc-axis { display: flex; justify-content: space-between; font-size: 9px; color: var(--muted); margin-top: 3px; }
+  /* ③ 隐私 */
+  .privacy-bar { height: 24px; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; color: var(--amber); background: rgba(180,83,9,.1); border-radius: 6px; cursor: pointer; }
+  .privacy-bar button { border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; padding: 0; }
+  .masked { letter-spacing: .08em; }
+  .speed-title { font-size: 14px; font-weight: 600; color: var(--accent); margin-left: 8px; }
+  /* ③ 菜单栏组合 */
+  .slots { display: flex; flex-direction: column; gap: 4px; }
+  .slot { display: grid; grid-template-columns: 14px 1fr 20px; gap: 6px; align-items: center; font-size: 12px; background: var(--pill); border-radius: 6px; padding: 3px 6px; }
+  .slot .grip { color: var(--muted); cursor: grab; font-size: 11px; }
+  .slot select { font: inherit; font-size: 12px; min-width: 0; }
+  .slot .x { border: 0; background: none; color: var(--muted); cursor: pointer; }
+  .slot.off { opacity: .5; }
+  .radio-row { display: flex; gap: 12px; font-size: 12px; }
+  .radio-row label { display: flex; gap: 4px; align-items: center; }
+  /* ③ 停靠条 */
+  .desk { position: relative; height: 170px; background: linear-gradient(135deg, #c9cfe0, #e7e3f0); border-radius: 10px; overflow: hidden; }
+  [data-theme="dark"] .desk { background: linear-gradient(135deg, #2b2f3d, #3a3346); }
+  .dock-strip { position: absolute; right: 0; top: 24px; width: 6px; height: 120px; border-radius: 3px 0 0 3px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 0 0 .5px rgba(0,0,0,.15); }
+  .dock-strip i { display: block; }
+  .dock-strip.idle { background: rgba(133,133,141,.45); }
+  .dock-card { position: absolute; right: 0; top: 24px; width: 180px; height: 120px; border-radius: 10px 0 0 10px; background: var(--card); box-shadow: 0 6px 20px rgba(0,0,0,.18); padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
+  .dock-card .big { font-size: 22px; font-weight: 700; line-height: 1.1; }
+  .dock-card .big small { font-size: 11px; color: var(--muted); font-weight: 500; margin-left: 3px; }
+  .dock-card .line { display: flex; justify-content: space-between; color: var(--fg-2); }
+  .dock-card .seg-bar { height: 4px; border-radius: 2px; overflow: hidden; display: flex; margin: 2px 0; }
+  .dock-card .bad { color: var(--red); }
+  /* ③ TUI */
+  pre.tui { margin: 0; padding: 12px 14px; background: #16161a; color: #e6e6ea; border-radius: 8px; font: 11.5px/1.45 var(--mono); white-space: pre; overflow: auto; width: 760px; box-sizing: border-box; }
+  pre.tui .hl { color: #7dd3fc; font-weight: 700; }
+  pre.tui .dm { color: #8b8b94; }
+  pre.tui .sel { background: #e6e6ea; color: #16161a; }
+  /* ④ 分享 */
+  .share-preview { display: flex; justify-content: center; background: var(--pill); border-radius: 8px; padding: 10px; }
+  .share-preview img { width: 240px; height: 300px; border-radius: 6px; box-shadow: var(--shadow); }
+  .check-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; font-size: 12px; }
+  .check-grid label { display: flex; gap: 5px; align-items: center; }
+  .check-grid label.off { color: var(--muted); }
+  .snippet { font: 11px var(--mono); background: var(--pill); border-radius: 6px; padding: 6px 8px; display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+  .menu { position: absolute; right: 0; top: 22px; background: var(--card); border-radius: 8px; box-shadow: 0 6px 20px rgba(0,0,0,.16), 0 0 0 .5px var(--line); padding: 4px; min-width: 150px; z-index: 2; font-size: 12px; }
+  .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 5px; color: var(--fg); font: inherit; cursor: pointer; }
+  .menu button:hover { background: var(--pill); }
+  .menu hr { border: 0; border-top: .5px solid var(--line); margin: 4px 2px; }
+  .menu .sub { color: var(--muted); font-size: 10px; padding: 3px 8px 1px; }
+  .toast { display: inline-flex; gap: 8px; align-items: center; font-size: 12px; background: var(--fg); color: var(--bg); padding: 6px 10px; border-radius: 8px; }
+  .toast button { border: 0; background: none; color: var(--accent-soft); text-decoration: underline; font: inherit; cursor: pointer; padding: 0; }
+  .mini-btn { font-size: 11px; padding: 1px 8px; }
+</style>
+</head>
+<body>
+<button class="btn theme-toggle" type="button" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">切换深/浅色</button>
+<div class="board">
+
+  <h1>规格② 速度与质量 · 界面样稿</h1>
+  <p class="lead">虚线框是新增部分。面板宽 400px，沿用现有 app.css；数据为示例。对应 docs/specs/2026-12-10-speed-quality.md。</p>
+
+  <!-- A 各模型速度 · 对比平时 -->
+  <div class="frame">
+    <p class="cap"><b>A · FR-1 / FR-3</b> 统计 › 各模型速度：对比平时 + Fast 模式分行</p>
+    <div class="panel">
+      <div class="card">
+        <div class="row between"><h2>各模型速度</h2><span class="muted small">中位 · P10–P90</span></div>
+        <div class="vs-head new"><span></span><span></span><span>速度</span><span>首字</span><span>对比平时</span></div>
+        <div class="speed-rows">
+          <div class="speed-row vs" title="Codex · gpt-6.2&#10;中位 72 tok/s（P10 41 · P90 118，412 次）&#10;平时 100 tok/s，前 14 天 2,310 次回复">
+            <div class="name"><span class="dot" style="--c:#4f7cff"></span><span>gpt-6.2</span><span class="slow-tag new">变慢</span></div>
+            <div class="band"><i style="left:22%;width:41%;--c:#4f7cff"></i><b style="left:calc(38% - 1px)"></b></div>
+            <span class="num">72</span><small class="muted num">1.8s</small>
+            <span class="vs-chip down new">慢 28%</span>
+          </div>
+          <div class="speed-row vs">
+            <div class="name"><span class="dot" style="--c:#4f7cff"></span><span>gpt-6.2</span><span class="mode-tag new">Fast</span></div>
+            <div class="band"><i style="left:46%;width:44%;--c:#4f7cff"></i><b style="left:calc(70% - 1px)"></b></div>
+            <span class="num">134</span><small class="muted num">0.9s</small>
+            <span class="vs-chip up new">快 12%</span>
+          </div>
+          <div class="speed-row vs">
+            <div class="name"><span class="dot" style="--c:#d97757"></span><span>claude-opus-5-5</span></div>
+            <div class="band"><i style="left:30%;width:30%;--c:#d97757"></i><b style="left:calc(46% - 1px)"></b></div>
+            <span class="num">88</span><small class="muted num">2.4s</small>
+            <span class="vs-chip flat new">持平</span>
+          </div>
+          <div class="speed-row vs" title="前 14 天只有 12 条回复，少于 30 条不作对比">
+            <div class="name"><span class="dot" style="--c:#1a73e8"></span><span>gemini-3.5-pro</span></div>
+            <div class="band"><i style="left:36%;width:36%;--c:#1a73e8"></i><b style="left:calc(52% - 1px)"></b></div>
+            <span class="num">101</span><small class="muted num">3.1s</small>
+            <span class="vs-chip na new">基准不足</span>
+          </div>
+        </div>
+        <p class="note">「对比平时」只放速度一栏（400px 放不下两栏）；首 token 的对比在悬停提示里：「首字 1.8s，平时 2.0s，快 10%」。绿色快、红色慢、灰色持平或基准不足。时段为「全部」时不显示这一栏。「变慢」标签 = 最近 1 小时明显慢于平时（与提醒同一规则）。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- B 按模式 + 并发 -->
+  <div class="frame">
+    <p class="cap"><b>B · FR-3 / FR-4</b> 统计 › 拆分维度「模式」；并发与时长卡片</p>
+    <div class="panel">
+      <div class="card">
+        <div class="seg wide" role="radiogroup">
+          <button role="radio">工具</button><button role="radio">模型</button><button role="radio">项目</button><button role="radio">强度</button><button role="radio" aria-checked="true" class="new">模式</button>
+        </div>
+        <table class="rows" style="margin-top:8px">
+          <thead><tr><th></th><th>请求</th><th>Token</th><th>费用</th></tr></thead>
+          <tbody>
+            <tr><td><span class="dot" style="--c:#4f7cff"></span> Codex · 标准</td><td>1,204</td><td>48.2M</td><td>$31.20</td></tr>
+            <tr><td><span class="dot" style="--c:#4f7cff"></span> Codex · Fast</td><td>318</td><td>12.9M</td><td>$16.40</td></tr>
+            <tr><td><span class="dot" style="--c:#d97757"></span> Claude Code · 标准</td><td>860</td><td>40.1M</td><td>$28.75</td></tr>
+          </tbody>
+        </table>
+        <p class="note new">12 月 10 日之前的数据没有区分模式，都按标准计。</p>
+      </div>
+
+      <div class="card new">
+        <div class="row between"><h2 style="margin:0">并发与时长</h2>
+          <select style="font-size:11px"><option>全部工具</option><option>Codex</option><option>Claude Code</option></select></div>
+        <div class="tiles" style="margin-top:8px;grid-template-columns:repeat(4,1fr)">
+          <div class="tile"><span>生成中</span><b>3:12</b></div>
+          <div class="tile"><span>并行</span><b>0:48</b></div>
+          <div class="tile"><span>最多同时</span><b>4</b></div>
+          <div class="tile"><span>平均同时</span><b>1.3</b></div>
+        </div>
+        <div class="conc-bars" title="浅色 = 最大并发，深色 = 平均并发（今天按小时）">
+          <i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i>
+          <i style="height:25%"><b style="height:25%"></b></i><i style="height:50%"><b style="height:30%"></b></i><i style="height:100%"><b style="height:38%"></b></i><i style="height:75%"><b style="height:35%"></b></i>
+          <i style="height:25%"><b style="height:25%"></b></i><i style="height:0"></i><i style="height:50%"><b style="height:28%"></b></i><i style="height:75%"><b style="height:40%"></b></i>
+          <i style="height:50%"><b style="height:32%"></b></i><i style="height:25%"><b style="height:25%"></b></i><i style="height:0"></i><i style="height:0"></i><i style="height:25%"><b style="height:25%"></b></i><i style="height:0"></i><i style="height:0"></i><i style="height:0"></i>
+        </div>
+        <div class="conc-axis"><span>0 时</span><span>6</span><span>12</span><span>18</span><span>23</span></div>
+        <p class="note">时长写成「时:分」以放进 4 格。今天：按小时，浅色是最大并发、深色是平均并发。多天时：按天的「生成中 / 并行」堆叠柱。卡片放在活跃日历上方。<br>12 条请求没有开始时间，未计入。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- C 设置 · 提醒 -->
+  <div class="frame">
+    <p class="cap"><b>C · FR-2</b> 设置 › 提醒：模型明显变慢</p>
+    <div class="panel">
+      <div class="card form">
+        <h2>提醒</h2>
+        <label class="field"><span>额度用到（%）</span><input class="short" type="text" value="80, 95"></label>
+        <label class="field"><span>按当前速度会提前用完</span><input type="checkbox" class="switch" checked></label>
+        <label class="field"><span>费用达到预算</span><input type="checkbox" class="switch" checked></label>
+        <label class="field"><span>新的速度纪录</span><input type="checkbox" class="switch"></label>
+        <div class="new form" style="gap:4px">
+          <label class="field"><span>模型明显变慢</span><input type="checkbox" class="switch" checked></label>
+          <p class="muted small" style="margin:0">最近 1 小时至少 10 条回复，中位速度低于前 14 天的 70%，或首 token 慢一倍以上时提醒；同一模型 3 小时内只提醒一次。</p>
+        </div>
+      </div>
+      <p class="note">通知示例：「Codex · gpt-6.2 最近 1 小时比平时慢 35%」 / 「中位 65 tok/s，平时 100 tok/s（12 次回复）」</p>
+    </div>
+  </div>
+
+  <h1>规格③ 界面形态 · 界面样稿</h1>
+  <p class="lead">对应 docs/specs/2026-12-10-ui-forms.md。隐私遮盖在服务端完成，样稿展示的是遮盖后的样子。</p>
+
+  <!-- D 隐私模式下的概览 + 速度称号 -->
+  <div class="frame">
+    <p class="cap"><b>D · FR-1 / FR-5</b> 隐私模式下的概览；实时速度旁的称号</p>
+    <div class="panel">
+      <div class="privacy-bar new">隐私模式 · 金额、项目和会话标题已隐藏 <button type="button">关闭</button></div>
+      <div class="overview-glance" style="margin-top:8px">
+        <button class="glance-item" type="button"><span class="glance-label">今日费用</span><strong class="masked new">$•••</strong><small>费用变化</small></button>
+        <button class="glance-item" type="button"><span class="glance-label">最紧的额度</span><strong>Codex 5h 剩 77%</strong><small>2 小时 14 分后重置</small></button>
+      </div>
+      <div class="card">
+        <div class="row between"><h2>活跃会话</h2><button class="link" type="button">全部会话</button></div>
+        <ul class="sessions">
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name new">项目 1 · claude-opus-5-5</span><span class="phase generating">生成中</span><span class="s-rate">92 tok/s</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#4f7cff"></span><span class="s-name new">项目 2 · gpt-6.2</span><span class="phase">空闲</span><span class="s-rate">143 tok/s</span></span></li>
+        </ul>
+      </div>
+      <div class="card hero">
+        <div class="row between"><span class="eyebrow">实时</span></div>
+        <div class="speed"><span>130</span><small>tok/s</small><span class="speed-title new">飞驰</span></div>
+        <div class="hero-metrics">
+          <div><span>今日平均</span><b>84 tok/s</b></div>
+          <div><span>今日最高</span><b>212 tok/s</b></div>
+          <div><span>今日费用</span><b class="masked">$•••</b></div>
+        </div>
+      </div>
+      <p class="note">金额统一显示为「币种符号•••」；项目按出现顺序叫「项目 1、2…」（本次运行内不变）；会话标题、对话内容、路径不显示；token、速度、百分比照常。菜单栏只剩图标，托盘提示只显示「Code Speed」。称号 9 段：起步 · 散步 · 慢跑 · 疾走 · 冲刺 · 飞驰 · 音速 · 光速 · 超光速。</p>
+    </div>
+  </div>
+
+  <!-- E 设置 · 显示 -->
+  <div class="frame">
+    <p class="cap"><b>E · FR-1 / FR-2 / FR-3 / FR-5</b> 设置 › 显示：隐私、自定义菜单栏、悬浮球样式、称号</p>
+    <div class="panel">
+      <div class="card form">
+        <h2>显示</h2>
+        <label class="field"><span>菜单栏</span>
+          <select><option>智能</option><option>额度</option><option selected>自定义</option></select></label>
+        <div class="new form" style="gap:6px">
+          <div class="slots">
+            <div class="slot"><span class="grip">⋮⋮</span><select><option>实时速度（无生成时省略）</option></select><button class="x" type="button">×</button></div>
+            <div class="slot"><span class="grip">⋮⋮</span><select><option>Codex · 5 小时额度</option></select><button class="x" type="button">×</button></div>
+            <div class="slot"><span class="grip">⋮⋮</span><select><option>今日费用</option></select><button class="x" type="button">×</button></div>
+          </div>
+          <p class="muted small" style="margin:0">最多 3 项，拖动排序。可选：实时速度、今日费用、今日 token、今日均速、某工具的某个额度、最紧的额度、缓存倒计时、对比平时。超过 40 个字符时截断。未启用的工具的额度显示为灰色。</p>
+        </div>
+        <div class="row between menubar-preview">
+          <span class="muted">预览</span>
+          <div class="menubar-preview-item"><span class="logo" aria-hidden="true"></span><output>86.0 tok/s · Codex 5h 剩 77% · $18.70</output></div>
+        </div>
+        <label class="field"><span>数字格式</span><select><option>12.3K / 4.56M</option></select></label>
+        <label class="field"><span>主题</span><select><option>跟随系统</option></select></label>
+        <div class="new form" style="gap:6px">
+          <label class="field"><span>隐私模式</span><input type="checkbox" class="switch"></label>
+          <label class="field"><span class="muted small">快捷键</span>
+            <select><option>无</option><option selected>⇧⌘H / Ctrl+Shift+H</option></select></label>
+          <p class="muted small" style="margin:0">隐藏金额、项目名、会话标题和路径，菜单栏只留图标。托盘菜单里也可以切换。</p>
+          <label class="field"><span>实时速度旁显示称号</span><input type="checkbox" class="switch" checked></label>
+        </div>
+      </div>
+      <div class="card form">
+        <h2>系统</h2>
+        <label class="field"><span>悬浮球</span><input type="checkbox" class="switch" checked></label>
+        <div class="field new"><span class="muted small">样式</span>
+          <div class="radio-row"><label><input type="radio" name="orbs">悬浮球</label><label><input type="radio" name="orbs" checked>边缘停靠条</label></div></div>
+        <p class="muted small new" style="margin:0">停靠条贴在屏幕左边或右边，拖到哪边贴哪边；鼠标停留时展开。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- F 停靠条三种状态 -->
+  <div class="frame">
+    <p class="cap"><b>F · FR-3</b> 边缘停靠条：收起 / 展开 / 隐私模式下展开</p>
+    <div class="desk new">
+      <span style="position:absolute;left:12px;top:10px;font-size:11px;color:#555">屏幕右边缘（收起，生成中）</span>
+      <div class="dock-strip"><i style="height:62%;background:#4f7cff"></i><i style="height:38%;background:#d97757"></i></div>
+    </div>
+    <div class="desk new" style="margin-top:10px">
+      <span style="position:absolute;left:12px;top:10px;font-size:11px;color:#555">悬停 300ms 后展开，移开 1s 收起，点击打开面板</span>
+      <div class="dock-card">
+        <div class="big">130<small>tok/s · 飞驰</small></div>
+        <div class="seg-bar"><i style="width:62%;background:#4f7cff"></i><i style="width:38%;background:#d97757"></i></div>
+        <div class="line"><span>今日费用</span><b>$18.70</b></div>
+        <div class="line"><span>Codex 5h</span><b>剩 77%</b></div>
+        <div class="line"><span>服务状态</span><b class="bad">● OpenAI 部分故障</b></div>
+      </div>
+    </div>
+    <div class="desk new" style="margin-top:10px">
+      <span style="position:absolute;left:12px;top:10px;font-size:11px;color:#555">隐私模式：不显示费用</span>
+      <div class="dock-card">
+        <div class="big">130<small>tok/s · 飞驰</small></div>
+        <div class="seg-bar"><i style="width:62%;background:#4f7cff"></i><i style="width:38%;background:#d97757"></i></div>
+        <div class="line"><span>Codex 5h</span><b>剩 77%</b></div>
+        <div class="line"><span>服务状态</span><b>正常</b></div>
+      </div>
+    </div>
+    <p class="note">收起时 6px 竖条按各工具当前速度占比分段着色，无生成时灰色半透明。</p>
+  </div>
+
+  <!-- G TUI -->
+  <div class="frame wide">
+    <p class="cap"><b>G · FR-4</b> 终端界面 <code>code-speed tui</code>（实际渲染结果，100 列；上为概览，下为按 2、w 后的统计）</p>
+<pre class="tui"><span class="hl">code-speed</span>  <span class="hl">1 Overview</span>  <span class="dm">2 Stats  3 Speeds  4 Quotas  5 Sessions</span>
+
+<b>Live</b>  <span class="hl">86.0 tok/s</span>
+  Codex          86.0 tok/s
+
+<b>Today</b>  40.0K tokens · $18.70 · 12 requests · avg —
+
+<b>Quotas</b>
+  Codex          5h    77% left  resets in 1h 0m
+
+<b>Active sessions</b>
+<span class="dm">  Agent        Session                                        Project        Phase            Speed</span>
+  Codex        fix the login bug in the signup form           acme-web       generating  86.0 tok/s
+
+<span class="dm">1-5 page · d/w/m/y/a period · tab dimension · / filter · p privacy · ? help · q quit</span>
+<span class="dm">────────────────────────────────────────────────────────────────────────────────────────────────────</span>
+<span class="hl">code-speed</span>  <span class="dm">1 Overview</span>  <span class="hl">2 Stats</span>  <span class="dm">3 Speeds  4 Quotas  5 Sessions</span>
+
+<b>Last 7 days</b>  2026-12-05 – 2026-12-11  1.00M tokens · $52.00 · 40 requests
+
+  12-11         1.00M <span class="hl">████████████████████████████████████████</span>
+
+<b>By</b> <span class="hl">agent</span>
+<span class="dm">  Name                                             Requests   Tokens   Output      Cost         Avg</span>
+<span class="sel">› Codex                                                  40    1.00M     600K    $52.00   84.0 tok/s</span>
+
+<span class="dm">1-5 page · d/w/m/y/a period · tab dimension · / filter · p privacy · ? help · q quit</span></pre>
+    <p class="note">只读；宽度不足 80 列时隐藏次要列（项目、输出、均速等），每行不折行；输出不是终端时报错，提示改用 today / json。纯终端版不带参数时进入这里。界面文字为英文，与现有命令行一致。</p>
+  </div>
+
+  <h1>规格④ 分享与导出 · 界面样稿</h1>
+  <p class="lead">对应 docs/specs/2026-12-10-share-export.md。下面的卡片图片都是 Go 端真实生成的 SVG（docs/previews/share/），不是手画的。</p>
+
+  <!-- H 年度回顾弹窗 -->
+  <div class="frame">
+    <p class="cap"><b>H · FR-1</b> 统计 › 年度回顾（弹窗）</p>
+    <div class="price-review mock new">
+      <header class="row between price-review-head"><h1>年度回顾</h1><button class="btn" type="button">关闭</button></header>
+      <div class="price-review-body">
+        <div class="share-preview"><img src="share/year-zh.svg" alt="2026 年度回顾预览"></div>
+        <div class="row between" style="margin-top:10px">
+          <label class="row" style="gap:6px;font-size:12px">年份 <select><option>2026</option><option>2025</option></select></label>
+          <label class="row" style="gap:6px;font-size:12px"><input type="checkbox"> 显示费用</label>
+        </div>
+        <p class="price-review-note">不含项目名、路径和会话标题。费用默认不显示；隐私模式下不能勾选。</p>
+        <div class="row" style="gap:8px;justify-content:flex-end;margin-top:8px">
+          <button class="btn" type="button">复制图片</button>
+          <button class="btn primary" type="button">保存 PNG</button>
+        </div>
+      </div>
+    </div>
+    <p class="note">入口：统计页底部「CSV / JSON」旁加「年度回顾」按钮。PNG 1080×1350，保存为 下载/code-speed-2026.png（同名则 -2、-3）。活跃天数不足 7 天时预览上方提示「数据还不够做回顾」，仍可导出。保存后：</p>
+    <div class="toast" style="margin-top:6px">已保存到 下载/code-speed-2026.png <button type="button">在 Finder 中显示</button></div>
+  </div>
+
+  <!-- I GitHub 卡片 -->
+  <div class="frame">
+    <p class="cap"><b>I · FR-2</b> 设置 › 数据 › GitHub 卡片</p>
+    <div class="panel">
+      <div class="card form new">
+        <h2>GitHub 卡片</h2>
+        <p class="muted small" style="margin:0">生成一张静态 SVG，放进 GitHub 个人主页仓库的 README。</p>
+        <div class="check-grid">
+          <label><input type="checkbox">近 30 天 token</label>
+          <label><input type="checkbox" checked>全部 token</label>
+          <label><input type="checkbox" checked>当前连续天数</label>
+          <label><input type="checkbox">最常用工具</label>
+          <label><input type="checkbox" checked>最快模型速度</label>
+          <label><input type="checkbox" checked>近 30 天热力条</label>
+          <label class="off"><input type="checkbox" disabled>费用（近 30 天）</label>
+        </div>
+        <p class="muted small" style="margin:0">最多 4 项；已选满时其余变灰。</p>
+        <label class="field"><span>配色</span>
+          <div class="seg"><button aria-checked="false">浅色</button><button aria-checked="false">深色</button><button aria-checked="true">跟随 GitHub</button></div></label>
+        <div class="share-preview" style="padding:8px"><img src="share/card-light.svg" alt="GitHub 卡片预览" style="width:100%;height:auto"></div>
+        <div class="row between"><span class="muted small">生成日期会写在卡片右下角</span><button class="btn primary" type="button">导出 SVG</button></div>
+        <div class="snippet"><span>![code-speed](./code-speed-card.svg)</span><button class="link" type="button">复制</button></div>
+        <p class="muted small" style="margin:0">卡片不会自动更新：想更新时重新导出并提交到仓库。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- J 活跃日历导出 -->
+  <div class="frame">
+    <p class="cap"><b>J · FR-3</b> 统计 › 活跃日历：导出</p>
+    <div class="panel">
+      <div class="card" style="position:relative">
+        <div class="row between"><h2 style="margin:0">活跃日历</h2><button class="btn mini-btn new" type="button">导出 ▾</button></div>
+        <div class="menu new">
+          <div class="sub">指标</div>
+          <button type="button">✓ token</button>
+          <button type="button">　请求数</button>
+          <hr>
+          <button type="button">导出 PNG（2 倍）</button>
+          <button type="button">导出 SVG</button>
+        </div>
+        <img src="share/activity-light.svg" alt="" style="width:100%;margin-top:8px;opacity:.9">
+        <div class="tiles four streaks" style="margin-top:8px">
+          <div class="tile"><span>当前连续</span><b>12 天</b></div>
+          <div class="tile"><span>最长连续</span><b>41 天</b></div>
+          <div class="tile"><span>活跃天数</span><b>263</b></div>
+          <div class="tile"><span>最多的一天</span><b>3 月 2 日</b></div>
+        </div>
+      </div>
+      <p class="note">跟随面板当前主题；文件名 code-speed-activity-2026-12-11.png / .svg。</p>
+    </div>
+  </div>
+
+  <!-- K 实际导出的文件 -->
+  <div class="frame wide">
+    <p class="cap"><b>K</b> 实际导出的图（原尺寸缩小显示）：年度回顾 浅色 / 深色 + 勾选费用</p>
+    <div class="row" style="gap:16px;align-items:flex-start">
+      <img class="shot" src="share/year-zh.svg" alt="" style="width:432px;height:540px">
+      <img class="shot" src="share/year-zh-dark-cost.svg" alt="" style="width:432px;height:540px">
+    </div>
+  </div>
+  <div class="frame wide">
+    <p class="cap"><b>K</b> GitHub 卡片 495×195：浅色 / 深色 / 中文内容</p>
+    <div class="row" style="gap:16px;flex-wrap:wrap">
+      <img class="shot" src="share/card-light.svg" alt="">
+      <img class="shot" src="share/card-dark.svg" alt="">
+      <img class="shot" src="share/card-zh.svg" alt="">
+    </div>
+    <p class="cap" style="margin-top:14px"><b>K</b> 活跃日历 SVG：浅色 / 深色</p>
+    <div style="display:flex;flex-direction:column;gap:12px">
+      <img class="shot" src="share/activity-light.svg" alt="" style="width:820px">
+      <img class="shot" src="share/activity-dark.svg" alt="" style="width:820px">
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

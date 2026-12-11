@@ -15,6 +15,9 @@ func sessionAPI(mux *http.ServeMux, s *service.Service) {
 		if !sessionJSON(w, r, &q) {
 			return
 		}
+		if q.Dimension == "project" && s.Settings().Privacy {
+			q.Name = masker.Real(q.Name) // the panel only knows the stand-in
+		}
 		list, err := s.CostSessions(r.Context(), q)
 		if err != nil {
 			sessionError(w, err)

@@ -51,6 +51,14 @@ type PeriodView struct {
 	// ByEffort splits the period by the reasoning effort each agent's
 	// requests asked for ("—" where the log doesn't say)
 	ByEffort []Row `json:"byEffort"`
+	// ByMode splits each agent into standard and fast requests; days
+	// before ModeSince weren't split and count as standard
+	ByMode    []Row  `json:"byMode"`
+	ModeSince string `json:"modeSince,omitempty"`
+	// Concurrency is the period's generating minutes, every agent
+	Concurrency Concurrency `json:"concurrency"`
+	// ConcurrencyBy is each agent's own
+	ConcurrencyBy map[usage.Source]Concurrency `json:"concurrencyBy"`
 	// Speeds ranks the models by median output speed, with their spread
 	// and time to first content (none when focused on an hour)
 	Speeds  []SpeedRow   `json:"speeds"`
@@ -62,6 +70,8 @@ type PeriodView struct {
 	// HistoryFrom is the first day there is any data for, so a view can
 	// say how far back "all" goes.
 	HistoryFrom string `json:"historyFrom,omitempty"`
+	// CostMode is the cost the figures count (pricing.CostCalculate …)
+	CostMode string `json:"costMode"`
 
 	// Focus is the bar the rows are narrowed to ("14", a date, a month),
 	// "" for the whole period; Focused is that bar's totals. An hour
@@ -89,13 +99,14 @@ type dims struct {
 	byModel   map[modelKey]*Agg
 	byProject map[projectKey]*Agg
 	byEffort  map[effortKey]*Agg
-	dists     map[modelKey]*Dist
+	dists     map[distKey]*Dist
+	fast      map[modelKey]*Agg
 }
 
 func newDims() *dims {
 	return &dims{bySource: map[usage.Source]*Agg{}, byModel: map[modelKey]*Agg{}, byProject: map[projectKey]*Agg{},
 		byEffort: map[effortKey]*Agg{},
-		dists:    map[modelKey]*Dist{}}
+		dists:    map[distKey]*Dist{}, fast: map[modelKey]*Agg{}}
 }
 
 func (m *dims) add(d *day) {
@@ -122,6 +133,38 @@ func (m *dims) addUsage(d *day) {
 	for k, a := range d.byEffort {
 		get(m.byEffort, k).add(a)
 	}
+	for k, a := range d.fast {
+		get(m.fast, k).add(a)
+	}
+}
+
+// byMode splits each agent's usage into standard and fast.
+func (m *dims) byMode() []Row {
+	split := map[modeKey]*Agg{}
+	for src, a := range m.bySource {
+		get(split, modeKey{src, ModeStandard}).add(a)
+	}
+	for k, a := range m.fast {
+		get(split, modeKey{k.Source, ModeFast}).add(a)
+		get(split, modeKey{k.Source, ModeStandard}).sub(a)
+	}
+	for k, a := range split {
+		if a.Requests == 0 {
+			delete(split, k)
+		}
+	}
+	return rows(split, func(k modeKey) (string, string, usage.Source) { return k.Mode, k.Mode, k.Source })
+}
+
+// the execution modes rows are split by
+const (
+	ModeStandard = "standard"
+	ModeFast     = "fast"
+)
+
+type modeKey struct {
+	Source usage.Source
+	Mode   string
 }
 
 // hourAgg is an hour's totals as an Agg (hours keep tokens, not their kinds).
@@ -134,7 +177,8 @@ func (v *PeriodView) setRows(m *dims) {
 	v.ByModel = rows(m.byModel, func(k modelKey) (string, string, usage.Source) { return k.Model, k.Model, k.Source })
 	v.ByProject = rows(m.byProject, func(k projectKey) (string, string, usage.Source) { return k.Project, k.Project, k.Source })
 	v.ByEffort = rows(m.byEffort, func(k effortKey) (string, string, usage.Source) { return k.Effort, k.Effort, k.Source })
-	v.Speeds = speedRows(m.dists, m.byModel)
+	v.ByMode = m.byMode()
+	v.Speeds = speedRows(m.dists, m.byModel, m.fast)
 	if v.Speeds == nil {
 		v.Speeds = []SpeedRow{}
 	}
@@ -228,7 +272,7 @@ func (e *Engine) period(nowMs int64, period string, baseline *CostDayBaseline, f
 	defer e.mu.Unlock()
 	now := time.UnixMilli(nowMs).In(e.loc)
 	today := now.Format("2006-01-02")
-	v := PeriodView{Period: period, To: today}
+	v := PeriodView{Period: period, To: today, CostMode: e.prices.CostMode()}
 
 	var first string
 	for date := range e.days {
@@ -287,6 +331,29 @@ func (e *Engine) period(nowMs int64, period string, baseline *CostDayBaseline, f
 
 	if len(focus) > 0 && focus[0] != "" {
 		e.focus(&v, days, today, focus[0])
+	}
+	if v.Period != PeriodAll {
+		// a focused day compares with the days before it, else the period
+		baseFrom := v.From
+		if v.Focus != "" && len(v.Focus) == 10 {
+			baseFrom = v.Focus
+		}
+		e.withBase(v.Speeds, baseFrom, nowMs)
+	}
+	v.Concurrency = concurrency(days, func(usage.Source) bool { return true }, v.Period == PeriodDay)
+	// each agent's own, for the card's filter: its "parallel" is its own
+	// requests overlapping
+	v.ConcurrencyBy = map[usage.Source]Concurrency{}
+	for _, r := range v.BySource {
+		src := r.Source
+		if c := concurrency(days, func(s usage.Source) bool { return s == src }, v.Period == PeriodDay); c.BusyMin > 0 || c.Untimed > 0 {
+			v.ConcurrencyBy[src] = c
+		}
+	}
+	for date, d := range e.days {
+		if d.modeTracked && d.total.Requests > 0 && (v.ModeSince == "" || date < v.ModeSince) {
+			v.ModeSince = date
+		}
 	}
 	v.Prev = e.prev(now, v.Period)
 	if baseline != nil && v.Prev != nil {

@@ -106,3 +106,76 @@ func TestPeakRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestExpiringFiresOncePerLongWindow(t *testing.T) {
+	st := settings.Default()
+	s := snap(50, nil)
+	s.Quotas[0].ObservedMs = now - 60_000
+	s.Quotas[0].Windows[0].ResetsAtMs = now + 20*3_600_000
+	c := New("")
+	if got := c.Check(s, st, "en"); keys(got) != "" {
+		t.Fatalf("off by default: %v", keys(got))
+	}
+	st.Alerts.Expiring = true
+	got := c.Check(s, st, "en")
+	if keys(got) != "expiring" || got[0].Title != "Codex weekly quota: 50% still unused" ||
+		!strings.HasPrefix(got[0].Body, "Resets in 20h 0m") {
+		t.Fatalf("expiring: %+v", got)
+	}
+	if again := c.Check(s, st, "en"); len(again) != 0 {
+		t.Fatal("fired twice in one window")
+	}
+	// too little left, too far from the reset, a short window, stale data
+	for name, edit := range map[string]func(*engine.Snapshot){
+		"little left": func(s *engine.Snapshot) { s.Quotas[0].Windows[0].UsedPercent = 70 },
+		"far":         func(s *engine.Snapshot) { s.Quotas[0].Windows[0].ResetsAtMs = now + 30*3_600_000 },
+		"five hours": func(s *engine.Snapshot) {
+			s.Quotas[0].Windows[0].Kind, s.Quotas[0].Windows[0].WindowMinutes = "fiveHour", 300
+		},
+		"stale": func(s *engine.Snapshot) { s.Quotas[0].ObservedMs = now - 7*3_600_000 },
+	} {
+		x := snap(50, nil)
+		x.Quotas[0].ObservedMs = now - 60_000
+		x.Quotas[0].Windows[0].ResetsAtMs = now + 20*3_600_000
+		edit(&x)
+		if got := New("").Check(x, st, "en"); len(got) != 0 {
+			t.Errorf("%s: %v", name, keys(got))
+		}
+	}
+}
+
+func TestSlowFiresAtMostEveryThreeHours(t *testing.T) {
+	st := settings.Default()
+	s := snap(10, nil)
+	s.Slow = []engine.SlowModel{{Source: usage.Codex, Model: "gpt-6.2", N: 12, Speed: 65, SlowerP: 0.35,
+		Base: engine.SpeedBase{N: 40, P50: 100}}}
+	c := New("")
+	if got := c.Check(s, st, "en"); keys(got) != "" {
+		t.Fatalf("off by default: %v", keys(got))
+	}
+	st.Alerts.Slow = true
+	got := c.Check(s, st, "zh-CN")
+	if keys(got) != "slow" || got[0].Title != "Codex · gpt-6.2 最近 1 小时比平时慢 35%" {
+		t.Fatalf("slow: %+v", got)
+	}
+	s.NowMs += 30 * 60_000
+	if again := c.Check(s, st, "en"); len(again) != 0 {
+		t.Fatalf("again within 3 hours: %+v", again)
+	}
+	s.NowMs += 3 * 3_600_000
+	if again := c.Check(s, st, "en"); keys(again) != "slow" {
+		t.Fatalf("after 3 hours: %+v", again)
+	}
+}
+
+func TestPrivacyKeepsMoneyOutOfNotifications(t *testing.T) {
+	st := settings.Default()
+	st.Budget = settings.Budget{Daily: 10}
+	st.Privacy = true
+	s := snap(10, nil)
+	s.Today.CostMicro = 8_500_000
+	got := New("").Check(s, st, "en")
+	if keys(got) != "budget" || got[0].Body != "" || strings.Contains(got[0].Title, "$") {
+		t.Fatalf("budget in privacy mode: %+v", got)
+	}
+}

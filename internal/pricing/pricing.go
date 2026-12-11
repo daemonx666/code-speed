@@ -87,8 +87,25 @@ type Table struct {
 
 	// from the user's custom prices (With)
 	bindings     map[modelBindingKey]string
-	sourceMult   map[usage.Source]float64
-	providerMult map[string]float64
+	sourceMult   map[usage.Source]Multiplier
+	providerMult map[string]Multiplier
+	costMode     string
+}
+
+// The cost modes: calculate prices the tokens; auto takes the cost the tool
+// logged when there is one; recorded counts only logged costs.
+const (
+	CostCalculate = "calculate"
+	CostAuto      = "auto"
+	CostRecorded  = "recorded"
+)
+
+// CostMode is the table's cost mode, CostCalculate by default.
+func (t *Table) CostMode() string {
+	if t.costMode == "" {
+		return CostCalculate
+	}
+	return t.costMode
 }
 
 // Bundled is the table compiled into the binary.
@@ -555,7 +572,22 @@ func (t *Table) ExplainUnpriced(r usage.Response) (code, detail string) {
 
 // ResponseCost prices a response at its end time, scaled by the user's
 // multiplier for its agent or provider, if any.
+//
+// Under the auto and recorded modes a cost the tool logged replaces it
+// (multipliers don't apply: the tool's own figure is the charge); under
+// recorded a response with none costs 0.
 func (t *Table) ResponseCost(r usage.Response) Cost {
+	switch mode := t.CostMode(); {
+	case mode != CostCalculate && r.RecordedMicro > 0:
+		return Cost{Known: true, Pico: r.RecordedMicro * 1_000_000, Micro: r.RecordedMicro, Tier: -1}
+	case mode == CostRecorded:
+		return Cost{Known: true, Tier: -1}
+	}
+	return t.CalculatedCost(r)
+}
+
+// CalculatedCost prices a response's tokens, whatever the cost mode.
+func (t *Table) CalculatedCost(r usage.Response) Cost {
 	c := costOf(t.resolveResponse(r), r.Tokens, r.Fast, r.EndMs)
 	if f, ok := t.multiplier(r); ok && c.Known {
 		c.Pico = int64(float64(c.Pico) * f)

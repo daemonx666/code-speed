@@ -5,6 +5,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"net/http"
 	"runtime"
@@ -46,6 +47,8 @@ type view struct {
 	HistoryEnd    string                `json:"historyEnd,omitempty"` // last day in the history file
 	ArchiveStatus monitor.ArchiveStatus `json:"archiveStatus"`
 	MenuBar       *trayStatus           `json:"menuBar,omitempty"`
+	// Title names the live speed's tier, when the user turned titles on
+	Title string `json:"title,omitempty"`
 	engine.Snapshot
 	Sources []engine.SourceInfo `json:"sources"` // labels and colours of every agent
 }
@@ -56,6 +59,9 @@ var OpenPanel func()
 // PlaceOrb moves the orb (the app sets it; the orb's page calls it once,
 // to put itself in the top right corner of its screen).
 var PlaceOrb func(x, y int)
+
+// OpenDock opens the dock into its card or closes it (the app sets it).
+var OpenDock func(open bool)
 
 // liveView is what the orb polls: the live rate and today's cost, ready
 // to show.
@@ -68,7 +74,11 @@ type liveView struct {
 	Theme   string     `json:"theme"`
 	Status  string     `json:"status,omitempty"` // the worst provider indicator, when one is off
 	Pending int        `json:"pending,omitempty"`
-	Placed  bool       `json:"placed"` // the orb has a remembered place
+	Placed  bool       `json:"placed"`          // the orb has a remembered place
+	Title   string     `json:"title,omitempty"` // the live speed's tier, when titles are on
+	// Style and Edge: the orb is a ball or a strip on that screen edge
+	Style string `json:"style"`
+	Edge  string `json:"edge,omitempty"`
 }
 
 type livePart struct {
@@ -126,6 +136,8 @@ type settingsView struct {
 	Plugins     []plugin.Loaded `json:"plugins"`
 	PricesPath  string          `json:"pricesPath"`
 	PricesCount int             `json:"pricesCount"`
+	PricesMults int             `json:"pricesMults"`
+	PricesMode  string          `json:"pricesMode,omitempty"`
 	PricesError string          `json:"pricesError,omitempty"`
 	// the newest release, when update checks are on
 	Latest      *update.Release     `json:"latest,omitempty"`
@@ -151,7 +163,8 @@ func settingsOf(s *service.Service) settingsView {
 	st := s.Settings()
 	v := settingsView{Settings: st, ICloudSupported: settings.ICloudSupported(), DataDir: appdir.Dir(), Version: s.Version,
 		ClaudeBridge: claudebridge.Status(), CanBridge: s.HelperPath != "",
-		PluginDir: plugin.Dir(), Plugins: s.Plugins, PricesPath: appdir.CustomPrices(), PricesCount: s.PricesCount}
+		PluginDir: plugin.Dir(), Plugins: s.Plugins, PricesPath: appdir.CustomPrices(), PricesCount: s.PricesCount,
+		PricesMults: s.PricesMults, PricesMode: s.PricesMode}
 	if s.PricesError != nil {
 		v.PricesError = s.PricesError.Error()
 	}
@@ -193,6 +206,9 @@ func writeJSON(w http.ResponseWriter, v any) {
 //	POST /api/prices/sync        fetch a newer price table now
 //	POST /api/prices/reprice/preview  diagnose unpriced requests and review cost changes
 //	POST /api/prices/reprice          apply the confirmed review
+//	GET  /api/bills[?id=…]       the imported bills, or one reconciled with local usage
+//	POST /api/bills?name=…       import a bill CSV (the body), reconciled
+//	DELETE /api/bills?id=…       forget an imported bill
 //	POST /api/settings           save settings (JSON body)
 //	POST /api/locale             the page's own language, for "auto"
 //	POST /api/quit               quit the app
@@ -210,7 +226,11 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		if v.Ready {
 			v.Snapshot = m.Engine.Snapshot(time.Now().UnixMilli())
 			st := s.Settings()
-			v.MenuBar = new(trayStatusOf(v.Snapshot, st, Lang(st, r.Header.Get("Accept-Language"))))
+			language := Lang(st, r.Header.Get("Accept-Language"))
+			v.MenuBar = new(trayStatusOf(v.Snapshot, st, language))
+			if st.SpeedTitles && v.Snapshot.Live >= 0.5 {
+				v.Title = engine.Title(v.Snapshot.Live, language)
+			}
 		}
 		writeJSON(w, v)
 	})
@@ -224,12 +244,17 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 	})
 	mux.HandleFunc("/api/live", func(w http.ResponseWriter, r *http.Request) {
 		st := s.Settings()
-		v := liveView{Ready: s.Ready(), Theme: st.Theme, Speed: "—", Cost: st.Currency.Format(0), Placed: st.Orb.Placed}
+		v := liveView{Ready: s.Ready(), Theme: st.Theme, Speed: "—", Cost: st.Currency.Format(0), Placed: st.Orb.Placed,
+			Style: st.Orb.Style, Edge: st.Orb.Edge}
 		if v.Ready {
 			snap := s.Monitor().Engine.Snapshot(time.Now().UnixMilli())
 			v.Live, v.Cost, v.Pending = snap.Live, st.Currency.Format(snap.Today.CostMicro), snap.Pending
+
 			if snap.Live >= 0.5 {
 				v.Speed = strings.TrimSuffix(cli.Speed(snap.Live), " tok/s")
+				if st.SpeedTitles {
+					v.Title = engine.Title(snap.Live, Lang(st, r.Header.Get("Accept-Language")))
+				}
 			}
 			for src, rate := range snap.LiveBySource {
 				if snap.Live > 0 {
@@ -241,7 +266,16 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		if st.StatusCheck {
 			v.Status = worst(s.Status())
 		}
+		if st.Privacy {
+			v.Cost = "" // the orb shows speed alone
+		}
 		writeJSON(w, v)
+	})
+	mux.HandleFunc("POST /api/orb/dock", func(w http.ResponseWriter, r *http.Request) {
+		if OpenDock != nil {
+			OpenDock(r.URL.Query().Get("open") == "1")
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/panel", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -294,6 +328,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		writeJSON(w, s.Monitor().Engine.Sessions(since.UnixMilli()))
 	})
 	sessionAPI(mux, s)
+	shareAPI(mux, s)
 	archiveAPI(mux, s)
 	icloudAPI(mux, s)
 	mux.HandleFunc("/api/session", func(w http.ResponseWriter, r *http.Request) {
@@ -341,6 +376,48 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 	}
 	registerCollectionRoutes(mux, s, post)
 	libraryRoutes(mux, library.New(appdir.Dir()), post)
+	billError := func(w http.ResponseWriter, err error) {
+		code := http.StatusBadRequest
+		if errors.Is(err, service.ErrNoBill) {
+			code = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), code)
+	}
+	mux.HandleFunc("/api/bills", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			if id := r.URL.Query().Get("id"); id != "" {
+				rep, err := s.Bill(id)
+				if err != nil {
+					billError(w, err)
+					return
+				}
+				writeJSON(w, rep)
+				return
+			}
+			writeJSON(w, s.Bills())
+		case http.MethodPost:
+			data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, service.BillLimit))
+			if err != nil {
+				http.Error(w, "bill too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			rep, err := s.ImportBill(r.URL.Query().Get("name"), data)
+			if err != nil {
+				billError(w, err)
+				return
+			}
+			writeJSON(w, rep)
+		case http.MethodDelete:
+			if err := s.DeleteBill(r.URL.Query().Get("id")); err != nil {
+				billError(w, err)
+				return
+			}
+			writeJSON(w, s.Bills())
+		default:
+			http.Error(w, "GET, POST or DELETE", http.StatusMethodNotAllowed)
+		}
+	})
 	mux.HandleFunc("/api/alerts", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s.Alerts().Recent())
 	})
@@ -507,7 +584,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			go quit()
 		}
 	})
-	return mux
+	return withPrivacy(s, mux)
 }
 
 // Lang resolves the language setting: "auto" follows the page's own

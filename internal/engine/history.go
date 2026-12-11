@@ -248,6 +248,13 @@ func (e *Engine) Forget(src usage.Source) {
 				delete(d.dists, k)
 			}
 		}
+		for k := range d.fast {
+			if k.Source == src {
+				delete(d.fast, k)
+			}
+		}
+		delete(d.busy, src)
+		delete(d.untimed, src)
 		delete(d.hours, src)
 	}
 	for k, en := range e.known {
@@ -258,6 +265,11 @@ func (e *Engine) Forget(src usage.Source) {
 	for k, en := range e.recent {
 		if en.r.Source == src {
 			delete(e.recent, k)
+		}
+	}
+	for k, en := range e.lastHour {
+		if en.r.Source == src {
+			delete(e.lastHour, k)
 		}
 	}
 }

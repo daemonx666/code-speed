@@ -43,6 +43,28 @@
   }
   button:hover { background: var(--ring); color: var(--fg); }
   button:focus-visible { outline: 2px solid #4f46e5; outline-offset: 1px; }
+  .title { font-weight: 600; color: #4f46e5; }
+  :root[data-theme="dark"] .title { color: #a5b4fc; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .title { color: #a5b4fc; } }
+  /* the edge dock: a tab poking out of the screen's edge that slides out
+     as the orb itself while the pointer rests on it (the app widens the
+     window; the page lays out by its width) */
+  .tab { display: none; }
+  body.docked .tab {
+    --wails-draggable: drag;
+    position: absolute; top: 3px; width: 18px; height: 58px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    background: var(--pill); box-shadow: 0 0 0 1px var(--edge);
+  }
+  body.docked.right .tab { right: 0; border-radius: 9px 0 0 9px; }
+  body.docked.left .tab { left: 0; border-radius: 0 9px 9px 0; }
+  .tab .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ring); flex: none; transition: box-shadow .3s; }
+  .tab .v { writing-mode: vertical-rl; font-size: 9px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .02em; color: var(--fg); }
+  .tab.idle .v { color: var(--muted); }
+  body.docked .orb { display: none; }
+  body.docked.open .tab { display: none; }
+  body.docked.open .orb { display: flex; top: 10px; bottom: 10px; }
+  body.docked.open.right .orb { left: 3px; right: 0; border-radius: 22px 0 0 22px; }
+  body.docked.open.left .orb { left: 0; right: 3px; border-radius: 0 22px 22px 0; padding: 0 7px 0 10px; }
 </style>
 </head>
 <body>
@@ -54,6 +76,7 @@
   </div>
   <button id="open" type="button" aria-label="Open Code Speed" title="Code Speed">↗</button>
 </div>
+<div class="tab idle" id="tab" aria-hidden="true"><span class="dot" id="dot"></span><span class="v" id="tab-v">—</span></div>
 <script type="module" src="/wails/runtime.js"></script>
 <script>
 "use strict";
@@ -62,6 +85,19 @@ const zh = (navigator.language || "").toLowerCase().startsWith("zh");
 $("open").setAttribute("aria-label", zh ? "打开 Code Speed" : "Open Code Speed");
 $("open").addEventListener("click", () => fetch("/api/panel", { method: "POST" }).catch(() => {}));
 
+// the dock opens while the pointer rests on it and closes once it leaves
+let docked = false, hoverTimer = 0;
+function dockOpen(open) {
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => fetch("/api/orb/dock?open=" + (open ? 1 : 0), { method: "POST" }).catch(() => {}), open ? 250 : 500);
+}
+document.body.addEventListener("mouseenter", () => { if (docked) dockOpen(true); });
+document.body.addEventListener("mouseleave", () => { if (docked) dockOpen(false); });
+// the app widens the window to open it: lay out by the width there is
+const layout = () => document.body.classList.toggle("open", window.innerWidth > 40);
+window.addEventListener("resize", layout);
+layout();
+
 let last = "";
 // the first time it shows, the orb goes to the top right of its screen
 let placing = false;
@@ -69,7 +105,7 @@ function place() {
   placing = true;
   const s = window.screen;
   const left = s.availLeft ?? 0, top = s.availTop ?? 0;
-  const w = Math.max(window.outerWidth || 0, 148); // 0 while the window is still being shown
+  const w = Math.max(window.outerWidth || 0, 164); // 0 while the window is still being shown
   const x = Math.round(left + s.availWidth - w - 24);
   const y = Math.round(top + 24);
   fetch("/api/orb/place", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ x, y }) }).catch(() => {});
@@ -80,12 +116,24 @@ async function tick() {
     if (text === last) return;
     last = text;
     const v = JSON.parse(text);
-    if (!v.placed && !placing) place();
+    docked = v.style === "dock";
+    document.body.classList.toggle("docked", docked);
+    document.body.classList.toggle("left", v.edge === "left");
+    document.body.classList.toggle("right", v.edge !== "left");
+    if (!docked && !v.placed && !placing) place();
     if (v.theme === "light" || v.theme === "dark") document.documentElement.dataset.theme = v.theme;
     else delete document.documentElement.dataset.theme;
     $("orb").classList.toggle("idle", !(v.live >= 0.5));
     $("speed").textContent = v.speed;
-    $("cost").textContent = (zh ? "今日 " : "today ") + v.cost;
+    $("cost").textContent = v.cost ? (zh ? "今日 " : "today ") + v.cost : ""; // none in privacy mode
+    // the speed's tier goes after the cost, where the line can cut it short
+    if (v.title) {
+      const tt = document.createElement("span");
+      tt.className = "title";
+      tt.textContent = v.title;
+      if (v.cost) $("cost").append(" · ");
+      $("cost").append(tt);
+    }
     // the ring: each agent's share of the live rate, in its colour
     let at = 0;
     const stops = (v.parts || []).map((p) => {
@@ -93,13 +141,22 @@ async function tick() {
       at += p.share * 360;
       return `${p.color} ${from.toFixed(1)}deg ${at.toFixed(1)}deg`;
     });
-    $("ring").style.background = stops.length ? `conic-gradient(${stops.join(", ")}, var(--ring) ${at.toFixed(1)}deg)` : "";
+    const ring = stops.length ? `conic-gradient(${stops.join(", ")}, var(--ring) ${at.toFixed(1)}deg)` : "";
+    $("ring").style.background = ring;
     const st = $("st");
     st.hidden = !v.status;
     st.className = v.status || "";
     const words = { minor: zh ? "服务部分降级" : "a service is degraded", maintenance: zh ? "服务维护中" : "a service is in maintenance",
       major: zh ? "服务故障" : "a service is down", critical: zh ? "服务严重故障" : "a service is down" };
-    $("orb").title = `${v.speed === "—" ? (zh ? "空闲" : "idle") : v.speed + " tok/s"} · ${$("cost").textContent}${v.status ? " · " + words[v.status] : ""}`;
+    // the dock's tab: a dot in the agents' colours and the speed, upright
+    const idle = !(v.live >= 0.5);
+    $("tab").classList.toggle("idle", idle);
+    $("tab-v").textContent = idle ? "—" : String(Math.round(v.live));
+    const lead = (v.parts || [])[0];
+    $("dot").style.background = idle ? "" : ring;
+    $("dot").style.boxShadow = !idle && lead ? `0 0 6px ${lead.color}` : "";
+    $("tab").title = v.title ? v.title : "";
+    $("orb").title = `${v.speed === "—" ? (zh ? "空闲" : "idle") : v.speed + " tok/s"}${v.cost ? " · " + $("cost").textContent : ""}${v.status ? " · " + words[v.status] : ""}`;
   } catch { /* the app is starting or quitting */ }
 }
 tick();

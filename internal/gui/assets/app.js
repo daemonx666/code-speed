@@ -41,7 +41,10 @@ function setCurrency(sv) {
   const c = (sv && sv.settings.currency) || {};
   CUR = { code: c.code || "USD", rate: c.rate || 1, sym: ((sv && sv.currencies) || {})[c.code] || "$" };
 }
+// PRIVATE: privacy mode is on (the app's own answers are already masked)
+let PRIVATE = false;
 function usd(micro) {
+  if (PRIVATE) return CUR.sym + "•••";
   const d = (micro / 1e6) * CUR.rate;
   const whole = CUR.code === "JPY" || CUR.code === "KRW";
   if (d === 0) return CUR.sym + "0";
@@ -50,6 +53,7 @@ function usd(micro) {
   return CUR.sym + d.toFixed(2);
 }
 function usdShort(micro) {
+  if (PRIVATE) return CUR.sym + "•••";
   const d = (micro / 1e6) * CUR.rate;
   return d >= 10 ? CUR.sym + Math.round(d).toLocaleString() : usd(micro);
 }
@@ -106,6 +110,8 @@ function colorDot(c) {
 
 function curSettings() { return settingsView ? (desired || settingsView.settings) : {}; }
 function shown(src) { return !(curSettings().hidden || []).includes(src); }
+// projName is the name a project (its folder's name) is shown under
+function projName(p) { return PRIVATE ? p : (p && curSettings().projectAliases?.[p]) || p; }
 // byOrder puts the ordered agents first, in their order; the rest keep theirs
 function byOrder(list, srcOf) {
   const o = curSettings().order || [];
@@ -249,7 +255,7 @@ function showTab(name, focus) {
   prefs.tab = name;
   save("prefs", prefs);
   if (name === "stats") refreshPeriod();
-  if (name === "settings") refreshSettings();
+  if (name === "settings") { refreshSettings(); refreshBills(); }
   if (name === "sessions") refreshSessions();
   refreshICloud();
 }
@@ -339,7 +345,28 @@ $("spark").addEventListener("mouseleave", () => {
   hideTip();
 });
 
-function sessionItem(a) {
+// cacheBadge is the prompt cache's time left for an idle session that
+// writes the cache: m:ss under five minutes, whole minutes above, struck
+// through once it lapsed; null when there is none to show.
+function cacheBadge(a, nowMs) {
+  if (!a.cacheExpiresMs || !nowMs || a.phase === "generating") return null;
+  const left = Math.floor((a.cacheExpiresMs - nowMs) / 1000);
+  let text, cls = "s-cache";
+  if (left <= 0) {
+    text = t("cache.gone");
+    cls += " gone";
+  } else if (left > 300) {
+    text = t("cache.min", { m: Math.ceil(left / 60) });
+  } else {
+    text = t("cache.left", { t: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` });
+    if (left < 60) cls += " soon";
+  }
+  const b = el("span", cls, text);
+  tipText(b, t(left > 0 ? "cache.tip" : "cache.tipGone", { time: clock(a.cacheExpiresMs) }));
+  return { el: b, key: text };
+}
+
+function sessionItem(a, nowMs) {
   const li = el("li");
   const entry = a.id ? el("button", "session-row") : li;
   if (a.id) {
@@ -350,14 +377,16 @@ function sessionItem(a) {
   }
   const head = el("span", "s-head");
   head.append(dot(a.source));
-  const name = el("span", "s-name", [...new Set([a.project, a.model || label(a.source)].filter(Boolean))].join(" · ") +
+  const name = el("span", "s-name", [...new Set([projName(a.project), a.model || label(a.source)].filter(Boolean))].join(" · ") +
     (a.subagent ? " · " + t("sessions.sub") : ""));
   tipText(name, `${label(a.source)}
-${a.project || "?"} · ${a.model || ""}${a.contextWindow ? `
+${projName(a.project) || "?"} · ${a.model || ""}${a.contextWindow ? `
 ${t("context")} ${tokens(a.context)} / ${tokens(a.contextWindow)}` : ""}
 ${t("click.open")}`);
-  head.append(name, el("span", "phase " + a.phase, t("phase." + a.phase)),
-    el("span", "s-rate", a.phase === "generating" ? speed(a.live || a.speed) : speed(a.speed)));
+  head.append(name, el("span", "phase " + a.phase, t("phase." + a.phase)));
+  const cache = cacheBadge(a, nowMs);
+  if (cache) head.append(cache.el);
+  head.append(el("span", "s-rate", a.phase === "generating" ? speed(a.live || a.speed) : speed(a.speed)));
   entry.append(head);
   if (a.context) {
     const ctx = el("span", "s-ctx");
@@ -394,12 +423,12 @@ function renderOverviewGlance(s) {
   const active = (a) => a.phase === "generating" || a.phase === "tools";
   const rows = (s.agents || []).filter((a) => shown(a.source))
     .sort((a, b) => Number(active(b)) - Number(active(a)) || b.lastMs - a.lastMs).slice(0, 3);
-  const key = JSON.stringify([LANG, NUMBERS, rows]);
+  const key = JSON.stringify([LANG, NUMBERS, rows, rows.map((a) => cacheBadge(a, s.nowMs)?.key)]);
   if (overviewSessionsKey === key) return;
   overviewSessionsKey = key;
   const list = $("overview-sessions");
   const focused = list.contains(document.activeElement) ? document.activeElement.dataset.session : "";
-  list.replaceChildren(...rows.map(sessionItem));
+  list.replaceChildren(...rows.map((a) => sessionItem(a, s.nowMs)));
   if (!rows.length) list.append(el("li", "muted small", t("sessions.none")));
   if (focused) [...list.querySelectorAll("button")].find((b) => b.dataset.session === focused)?.focus({ preventScroll: true });
 }
@@ -413,6 +442,8 @@ function renderOverview(s) {
   drawSpark();
 
   $("live").textContent = speed(s.live, false);
+  $("speed-title").hidden = !s.title;
+  $("speed-title").textContent = s.title || "";
   $("live-cost").hidden = !(s.liveCostPerHour > 0);
   $("live-cost").textContent = t("live.cost", { c: usd(s.liveCostPerHour) });
   $("est").hidden = !(s.liveEstimated > 0.5);
@@ -438,6 +469,7 @@ function renderOverview(s) {
   $("t-tokens").textContent = tokens(td.input + td.output);
   $("t-cost").textContent = usd(td.costMicro);
   $("t-req").textContent = String(td.requests);
+  renderTodayUsual(s.usual);
   $("t-cache").textContent = td.input > 0 ? t("cacheHit.today", { p: hitRate(td.cachedInput, td.input) }) : "";
   const missingPrices = td.pricing.missing;
   $("unpriced").hidden = !missingPrices;
@@ -793,9 +825,10 @@ function renderQuotaHistory() {
     q.runsOutAtMs ? clock(q.runsOutAtMs, true) : q.lastsToReset ? t("quotaHistory.lasts") : "—";
   if ($("quota-history-forecast").textContent !== forecast) $("quota-history-forecast").textContent = forecast;
 
-  const key = JSON.stringify([LANG, q.source, q.kind, q.resetsAtMs, samples, q.stale, forecast, quotaDetails.open]);
+  const key = JSON.stringify([LANG, q.source, q.kind, q.resetsAtMs, samples, q.stale, forecast, quotaDetails.open, q.past, quotaPastAll]);
   if (quotaHistoryRenderKey === key) return;
   quotaHistoryRenderKey = key;
+  renderQuotaPast(q);
   $("quota-history-used").textContent = last ? quotaPercent(last.usedPercent) : "—";
   $("quota-history-reset").textContent = clock(q.resetsAtMs, true);
   $("quota-history-note").textContent = t(!last ? "quotaHistory.expired" : q.stale ? "quotaHistory.stale" : "quotaHistory.current",
@@ -808,6 +841,55 @@ function renderQuotaHistory() {
     return row;
   }) : []));
 }
+
+// the past cycles of a window, newest first, with the gaps between
+let quotaPastAll = false;
+const QUOTA_PAST_ROWS = 20;
+function renderQuotaPast(q) {
+  const past = q.past || [];
+  $("quota-past").hidden = !past.length;
+  if (!past.length) return;
+  $("quota-past-sub").textContent = t("quotaPast.sub", { n: past.length.toLocaleString(LANG) });
+  const rows = [];
+  const shownPast = past.slice().reverse().slice(0, quotaPastAll ? past.length : QUOTA_PAST_ROWS);
+  for (const w of shownPast) {
+    const tr = el("tr");
+    const sameDay = new Date(w.startMs).toDateString() === new Date(w.endMs).toDateString();
+    const day = (ms) => new Date(ms).toLocaleDateString(LANG, { month: "numeric", day: "numeric" });
+    const when = el("td", "", q.windowMinutes >= 1440 ? day(w.startMs) + "–" + day(w.endMs) :
+      clock(w.startMs, true) + "–" + clock(w.endMs, !sameDay));
+    if (w.earlyReset) when.append(el("span", "hit", t("quotaPast.early")));
+    tr.append(when);
+    const peak = el("span", "peak");
+    const meter = el("span", "meter" + (w.peakPercent >= 100 ? " bad" : w.peakPercent >= 80 ? " warn" : ""));
+    const fill = el("i");
+    fill.style.width = Math.min(100, w.peakPercent) + "%";
+    meter.append(fill);
+    peak.append(meter, quotaPercent(Math.round(w.peakPercent)));
+    if (w.peakPercent >= 100) peak.append(el("span", "hit", t("quotaPast.hit")));
+    const peakCell = el("td");
+    peakCell.append(peak);
+    const approx = w.approx ? "≈" : "";
+    tr.append(peakCell, el("td", "", w.tokens ? approx + tokens(w.tokens) : "—"), el("td", "", w.costMicro ? approx + usd(w.costMicro) : "—"));
+    tipText(tr, [clock(w.startMs, true) + " – " + clock(w.endMs, true),
+      w.earlyReset ? t("quotaPast.earlyTip") : "", w.samples < 3 ? t("quotaPast.few", { n: w.samples }) : ""].filter(Boolean).join("\n"));
+    rows.push(tr);
+    if (w.gapMs >= 3_600_000) {
+      const gap = el("tr", "gap");
+      const span = until(0, w.gapMs);
+      gap.append(el("td", "", w.gapTokens > 0 ? t("quotaPast.noRecord", { d: span, tok: tokens(w.gapTokens) }) : t("quotaPast.idle", { d: span })));
+      gap.firstChild.colSpan = 4;
+      rows.push(gap);
+    }
+  }
+  $("quota-past-rows").replaceChildren(...rows);
+  $("quota-past-more").hidden = quotaPastAll || past.length <= QUOTA_PAST_ROWS;
+}
+$("quota-past-more").addEventListener("click", () => {
+  quotaPastAll = true;
+  quotaHistoryRenderKey = "";
+  renderQuotaHistory();
+});
 
 function quotaHistoryStatus(message) {
   const status = $("quota-history-state");
@@ -850,6 +932,7 @@ async function refreshQuotaHistory(initial) {
 
 function openQuotaHistory() {
   $("quota-history-data").hidden = true;
+  quotaPastAll = false;
   quotaDetails.open = false;
   quotaHistoryStatus(t("quotaHistory.loading"));
   quotaDialog.showModal();
@@ -911,7 +994,7 @@ function renderGlobalSearchHits(hits) {
     const result = el("button", "search-hit");
     result.type = "button";
     const heading = el("span", "s-head");
-    heading.append(dot(hit.source), el("strong", "s-name", hit.project || label(hit.source)));
+    heading.append(dot(hit.source), el("strong", "s-name", projName(hit.project) || label(hit.source)));
     const info = el("span", "search-hit-meta",
       [label(hit.source), t("session." + hit.role), hit.ms && clock(hit.ms, true)].filter(Boolean).join(" · "));
     const snippet = el("span", "search-hit-preview");
@@ -1066,13 +1149,13 @@ function renderSessionList(list) {
     button.type = "button";
     button.dataset.sessionId = s.agent;
     const head = el("span", "s-head");
-    head.append(dot(s.source), el("span", "s-name", `${s.project || "?"} · ${s.model || s.label}${s.subagent ? " · " + t("sessions.sub") : ""}`),
+    head.append(dot(s.source), el("span", "s-name", `${projName(s.project) || "?"} · ${s.model || s.label}${s.subagent ? " · " + t("sessions.sub") : ""}`),
       el("span", "phase " + s.phase, t("phase." + s.phase)), el("span", "s-rate", usd(s.costMicro)));
     const sub = el("span", "s-sub");
     sub.append(el("span", "", `${s.requests} ${t("requests")} · ${tokens(s.input + s.output)} · ${speed(s.avgSpeed)}`),
       el("span", "", `${clock(s.firstMs, multiDay)} – ${clock(s.lastMs, false)}`));
     button.append(head, sub);
-    tipText(button, `${s.label} · ${s.project || "?"}\n${s.model || ""}\n${t("click.open")}`);
+    tipText(button, `${s.label} · ${projName(s.project) || "?"}\n${s.model || ""}\n${t("click.open")}`);
     button.addEventListener("click", () => openSession(s.agent, button));
     li.append(button);
     ul.append(li);
@@ -1171,7 +1254,7 @@ function renderSessionDetail(d) {
   lastDetail = d;
   const s = d.session;
   $("sd-dot").style.setProperty("--c", color(s.source));
-  $("sd-title").textContent = `${s.label} · ${s.project || "?"}`;
+  $("sd-title").textContent = `${s.label} · ${projName(s.project) || "?"}`;
   $("sd-meta").textContent = `${s.model || ""}${s.subagent ? " · " + t("sessions.sub") : ""} · ` +
     t("session.span", { from: clock(s.firstMs, true), to: clock(s.lastMs, true), d: duration(s.lastMs - s.firstMs) }) +
     (s.contextWindow ? ` · ${t("context")} ${tokens(s.context)} / ${tokens(s.contextWindow)}` : "");
@@ -1335,11 +1418,19 @@ function drawSessionChart(rq) {
   });
 }
 
+// recordedLine compares the token-priced cost with the one the tool logged
+function recordedLine(q) {
+  if (!q.calculatedMicro) return t("cost.recordedOnly", { rec: usd(q.recordedMicro) });
+  const d = q.recordedMicro - q.calculatedMicro;
+  return t("cost.compare", { calc: usd(q.calculatedMicro), rec: usd(q.recordedMicro), diff: (d > 0 ? "+" : d < 0 ? "−" : "±") + usd(Math.abs(d)) });
+}
+
 function requestTip(q) {
   const lines = [`${clock(q.endMs, true)} · ${q.model || "?"}${q.effort ? " · " + effortName(q.effort) : ""}${q.fast ? " · fast" : ""}`,
     `${t("mix.input")} ${tokens(q.input)} (${t("mix.cacheRead")} ${tokens(q.cachedInput)}, ${t("mix.cacheWrite")} ${tokens(q.cacheWrite)})`,
     `${t("mix.output")} ${tokens(q.output)}${q.reasoning ? ` (reasoning ${tokens(q.reasoning)})` : ""}`,
     `${speed(q.speed)}${q.ttftMs ? ` · ${t("col.ttft")} ${(q.ttftMs / 1000).toFixed(1)}s` : ""} · ${q.priced ? usd(q.costMicro) : t("unpricedShort")}`];
+  if (q.recordedMicro) lines.push(recordedLine(q));
   return lines.join("\n");
 }
 
@@ -1571,7 +1662,7 @@ async function showCostSessions(row, dimension, before, trigger) {
       const button = el("button", "session-row");
       button.type = "button";
       const head = el("span", "row between");
-      head.append(el("span", "", [s.project, s.model].filter(Boolean).join(" · ") || s.label),
+      head.append(el("span", "", [projName(s.project), s.model].filter(Boolean).join(" · ") || s.label),
         el("strong", "", usd(s.costMicro)));
       button.append(head, el("small", "muted", clock(s.lastMs, true) + " · " + s.requests.toLocaleString() + " " + t("requests")));
       button.addEventListener("click", () => {
@@ -1591,6 +1682,10 @@ $("cost-sessions").addEventListener("close", ({ currentTarget }) => {
 
 function renderStatsPricing() {
   const counts = statsPricing?.counts;
+  const v = periodView;
+  const unrecorded = v?.costMode === "recorded" ? v.requests - (v.recorded || 0) : 0;
+  $("stats-unrecorded").hidden = unrecorded <= 0;
+  if (unrecorded > 0) $("stats-unrecorded").textContent = t("cost.unrecorded", { n: unrecorded.toLocaleString(LANG) });
   $("stats-unpriced").hidden = !(counts?.missing || counts?.backfill);
   for (const [id, count] of [
     ["stats-pricing-missing", counts?.missing],
@@ -1884,13 +1979,20 @@ function renderStats() {
   }
 
   const efforts = (v.byEffort || []).map((r) => ({ ...r, label: `${label(r.source)} · ${effortName(r.name)}` }));
-  let rows = ({ source: v.bySource, model: v.byModel, project: v.byProject, effort: efforts }[prefs.dim] || []).slice();
+  const projects = (v.byProject || []).map((r) => ({ ...r, label: projName(r.name) }));
+  let rows = ({ source: v.bySource, model: v.byModel, project: projects, effort: efforts, mode: modeRows(v) }[prefs.dim] || []).slice();
+  renderModeNote(v);
+  renderConcurrency(v);
   if (dimFilter) rows = rows.filter((r) => `${r.label} ${label(r.source)}`.toLowerCase().includes(dimFilter));
   rows.sort((a, b) => {
     const x = rowValue(a, sortState.key), y = rowValue(b, sortState.key);
     return (x < y ? -1 : x > y ? 1 : 0) * sortState.dir;
   });
   const table = $("dim-rows");
+  if (table.contains(document.activeElement) && document.activeElement.classList.contains("alias-input")) {
+    renderSpeeds(v); // a name is being edited: leave the table be
+    return;
+  }
   table.replaceChildren();
   const head = el("tr");
   for (const [k, key] of [["col.name", "name"], ["col.tokens", "tokens"], ["col.cache", "cache"], ["col.speed", "speed"], ["col.cost", "cost"]]) {
@@ -1911,6 +2013,7 @@ function renderStats() {
     const name = el("td");
     tipText(tr, `${label(r.source)} · ${r.label}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${speed(r.avgSpeed)} · ${rowCost(r)}${r.unpriced ? `\n${t("unpriced", { n: r.unpriced })}` : ""}`);
     name.append(dot(r.source), document.createTextNode(r.label));
+    if (prefs.dim === "project" && !PRIVATE) projectRename(name, r);
     const pct = el("span", "pct");
     const fill = el("i");
     fill.style.width = ((r.costMicro / total) * 100).toFixed(1) + "%";
@@ -1929,6 +2032,47 @@ function renderStats() {
   renderSpeeds(v);
 }
 
+// projectRename adds the alias controls to a project's name cell: its
+// folder name in small type when renamed, and a button that edits the name
+// in place (Enter saves, Escape cancels, empty restores the folder name).
+function projectRename(cell, r) {
+  if (r.label !== r.name) cell.append(el("span", "orig", r.name));
+  const btn = el("button", "rename", t("project.rename"));
+  btn.type = "button";
+  btn.setAttribute("aria-label", t("project.renameLabel", { p: r.name }));
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const input = el("input", "alias-input");
+    input.value = r.label;
+    input.maxLength = 128;
+    input.setAttribute("aria-label", t("project.renameLabel", { p: r.name }));
+    let done = false;
+    const finish = (save) => {
+      if (done) return;
+      done = true;
+      if (save) {
+        const aliases = { ...(curSettings().projectAliases || {}) };
+        const v = input.value.trim();
+        if (v && v !== r.name) aliases[r.name] = v;
+        else delete aliases[r.name];
+        changeSetting({ projectAliases: aliases });
+      }
+      input.blur();
+      renderStats();
+    };
+    input.addEventListener("keydown", (k) => {
+      if (k.key === "Enter") finish(true);
+      else if (k.key === "Escape") finish(false);
+    });
+    input.addEventListener("blur", () => finish(true));
+    input.addEventListener("click", (c) => c.stopPropagation());
+    cell.replaceChildren(dot(r.source), input, el("span", "orig", r.name));
+    input.focus();
+    input.select();
+  });
+  cell.append(btn);
+}
+
 // --- speed ranking ----------------------------------------------------------
 // Each model's output speed as a band from its slow tenth to its fast
 // tenth with the median marked, on one scale, fastest first.
@@ -1944,9 +2088,11 @@ function renderSpeeds(v) {
   const top = Math.max(1, ...timed.map((r) => r.p90));
   const list = speedAll ? rows : rows.slice(0, 8);
   for (const r of list) {
-    const row = el("div", "speed-row");
+    const row = el("div", "speed-row" + (hasVs(v) ? " vs" : ""));
     const name = el("div", "name");
     name.append(dot(r.source), el("span", "", r.model));
+    if (r.fast) name.append(el("span", "mode-tag", t("mode.fast")));
+    if (r.slowNow) name.append(el("span", "slow-tag", t("vs.slowNow")));
     const track = el("div", "band");
     if (r.p50 > 0) {
       const band = el("i");
@@ -1960,10 +2106,14 @@ function renderSpeeds(v) {
     const val = el("span", "num", r.p50 > 0 ? speed(r.p50) : "—");
     const first = el("small", "muted num", r.first50 > 0 ? secs(r.first50) : "");
     row.append(name, track, val, first);
-    const lines = [`${label(r.source)} · ${r.model}`];
+    const vs = hasVs(v) ? vsCell(r) : null;
+    if (vs) row.append(vs.el);
+    const lines = [`${label(r.source)} · ${r.model}${r.fast ? " · " + t("mode.fast") : ""}`];
     if (r.p50 > 0) lines.push(t("speedRank.tipSpeed", { p50: speed(r.p50), p10: speed(r.p10), p90: speed(r.p90), n: r.timed.toLocaleString() }));
     if (r.first50 > 0) lines.push(t("speedRank.tipFirst", { p50: secs(r.first50), p95: secs(r.first95), n: r.firstN.toLocaleString() }));
     lines.push(`${r.requests.toLocaleString()} ${t("requests")}`);
+    if (vs) lines.push(...vs.tip);
+    if (r.slowNow) lines.push(t("vs.slowTip"));
     tipText(row, lines.join("\n"));
     box.append(row);
   }
@@ -1971,6 +2121,7 @@ function renderSpeeds(v) {
   more.hidden = rows.length <= 8;
   more.textContent = speedAll ? t("table.less") : t("table.more", { n: rows.length });
   $("speed-empty").hidden = rows.length > 0;
+  $("speed-head").hidden = !(hasVs(v) && rows.length);
   $("speed-empty").textContent = v.focus && v.period === "day" ? t("speedRank.hourNote") : t("speedRank.empty");
   $("speed-sub").textContent = rows.length ? t("speedRank.sub") : "";
 }
@@ -2072,8 +2223,9 @@ function renderMenuBarPreview() {
   }
   select.value = selected;
   $("menubar-source-field").hidden = mode !== "quota";
+  renderMenuBarCustom(mode, status);
   const preview = $("menubar-preview");
-  const text = mode === "quota" && selected ? status?.quotaBySource?.[selected] ?? status?.quotaFallback : status?.labels?.[mode];
+  const text = curSettings().privacy ? "" : mode === "custom" ? customPreview(status) : mode === "quota" && selected ? status?.quotaBySource?.[selected] ?? status?.quotaFallback : status?.labels?.[mode];
   const value = text ?? (mode === "icon" ? "" : t("menubar.noPreview"));
   if (preview.value !== value) preview.value = value;
   preview.hidden = !value;
@@ -2097,7 +2249,7 @@ function renderSettings() {
   $("plugin-dir").textContent = sv.pluginDir;
   const pf = $("prices-file");
   pf.replaceChildren(el("span", "mono", sv.pricesPath), document.createElement("br"),
-    el("small", sv.pricesError ? "" : "muted", sv.pricesError || (sv.pricesCount ? t("prices.count", { n: sv.pricesCount }) : t("prices.none"))));
+    el("small", sv.pricesError ? "" : "muted", sv.pricesError || customPricesSummary(sv)));
   if (sv.pricesError) pf.lastChild.style.color = "var(--red)";
   const pl = $("plugin-list");
   pl.replaceChildren();
@@ -2273,8 +2425,13 @@ function renderSettingsExtras(sv) {
   $("set-alert-pace").checked = !!al.pace;
   $("set-alert-budget").checked = !!al.budget;
   $("set-alert-peak").checked = !!al.peak;
+  $("set-alert-slow").checked = !!al.slow;
+  renderFeatureSettings(st);
   $("set-alert-cost-jump").checked = !!al.costJump;
   $("cost-jump-thresholds").hidden = !al.costJump;
+  $("set-alert-expiring").checked = !!al.expiring;
+  $("expiring-threshold").hidden = !al.expiring;
+  if (document.activeElement !== $("set-alert-expiring-percent")) $("set-alert-expiring-percent").value = al.expiringPercent ?? "";
   for (const [id, value] of [["set-alert-cost-percent", al.costJumpPercent], ["set-alert-cost-usd", al.costJumpUSD]]) {
     if (document.activeElement !== $(id)) $(id).value = value ?? "";
   }
@@ -2389,6 +2546,164 @@ async function loadPrices() {
   }
 }
 
+function customPricesSummary(sv) {
+  const parts = [];
+  if (sv.pricesCount) parts.push(t("prices.count", { n: sv.pricesCount }));
+  if (sv.pricesMults) parts.push(t("prices.multCount", { n: sv.pricesMults }));
+  if (sv.pricesMode && sv.pricesMode !== "calculate") parts.push(t("cost.mode." + sv.pricesMode));
+  return parts.length ? parts.join(" · ") : t("prices.none");
+}
+
+// --- bills -------------------------------------------------------------------
+// A provider's cost CSV compared with the local estimate day by day; the
+// bill is kept as imported and never changes usage data.
+
+let billReport = null;
+const billErr = (e) => {
+  const m = String(e?.message || e).replace(/^Error: /, "").trim();
+  return m.startsWith("unsupported bill") ? t("bills.unsupported") : m;
+};
+
+async function refreshBills() {
+  try {
+    const list = await (await fetch("/api/bills", { cache: "no-store" })).json();
+    $("bills-list").replaceChildren(...list.map((b) => {
+      const li = el("li");
+      const open = el("button", "link", b.name);
+      open.type = "button";
+      open.addEventListener("click", () => openBill(b.id));
+      li.append(open, el("span", "muted small", `${b.from} – ${b.to}`));
+      return li;
+    }));
+  } catch { /* the next open tries again */ }
+}
+
+function billStatus(id, text) {
+  $(id).textContent = text || "";
+  $(id).hidden = !text;
+}
+
+async function openBill(id) {
+  billStatus("bills-status", "");
+  try {
+    const r = await fetch("/api/bills?id=" + encodeURIComponent(id), { cache: "no-store" });
+    if (!r.ok) throw new Error(await r.text());
+    showBill(await r.json());
+  } catch (e) {
+    billStatus("bills-status", billErr(e));
+    refreshBills();
+  }
+}
+
+// signedUSD is bill minus estimate, with the share of the estimate it is
+function billDiff(bill, est) {
+  const d = bill - est;
+  const sign = d > 0 ? "+" : d < 0 ? "−" : "±";
+  const pct = est ? ` (${sign}${(Math.abs(d) / est * 100).toFixed(1)}%)` : "";
+  return { text: sign + usd(Math.abs(d)) + pct, pct: est ? sign + (Math.abs(d) / est * 100).toFixed(1) + "%" : "—", cls: d < 0 ? "neg" : d > 0 ? "pos" : "" };
+}
+
+const nextDay = (date) => localDate(new Date(parseLocalDate(date).getTime() + 36 * 3600_000));
+
+function showBill(rep) {
+  billReport = rep;
+  const provider = rep.provider ? rep.provider[0].toUpperCase() + rep.provider.slice(1) : "";
+  $("bill-review-title").textContent = provider ? t("bills.reviewTitleOf", { p: provider }) : t("bills.reviewTitle");
+  $("bill-review-context").textContent = t("bills.context", { name: rep.bill.name, from: rep.from, to: rep.to }) +
+    (provider ? " · " + t("bills.scope", { p: provider }) : "");
+  const total = billDiff(rep.billMicro, rep.estMicro);
+  $("bill-review-bill").textContent = usd(rep.billMicro);
+  $("bill-review-est").textContent = usd(rep.estMicro);
+  $("bill-review-diff").textContent = total.text;
+  const day = (d) => parseLocalDate(d).toLocaleDateString(LANG, { month: "numeric", day: "numeric" });
+  $("bill-review-rows").replaceChildren(...rep.rows.map((r) => {
+    const tr = el("tr");
+    const name = el("td", "", `${day(r.date)} · ${r.model}`);
+    tipText(name, `${r.date} · ${r.model}${r.sources?.length ? "\n" + r.sources.map(label).join(", ") : ""}`);
+    let diff;
+    if (r.status === "billOnly") diff = el("td", "flag", t("bills.billOnly"));
+    else if (r.status === "localOnly") diff = el("td", "flag", t("bills.localOnly"));
+    else {
+      const d = billDiff(r.billMicro, r.estMicro);
+      diff = el("td", d.cls, d.pct);
+    }
+    tr.append(name, el("td", "", r.billMicro ? usd(r.billMicro) : "—"), el("td", "", r.estMicro || r.sources?.length ? usd(r.estMicro) : "—"), diff);
+    return tr;
+  }));
+  $("bill-review-total-label").textContent = t("bills.total", { n: rep.rows.length.toLocaleString(LANG) });
+  $("bill-review-total-bill").textContent = usd(rep.billMicro);
+  $("bill-review-total-est").textContent = usd(rep.estMicro);
+  $("bill-review-total-diff").textContent = total.pct;
+  $("bill-review-total-diff").className = total.cls;
+  const apply = $("bill-review-apply");
+  const until = nextDay(rep.to);
+  apply.hidden = !(rep.multiplier > 0 && rep.sources?.length);
+  apply.disabled = false;
+  apply.textContent = t("bills.apply", { m: rep.multiplier, from: day(rep.from), to: day(until) });
+  tipText(apply, t("bills.applyTip", { who: (rep.sources || []).map(label).join(", ") }));
+  billStatus("bill-review-status", "");
+  if (!$("bill-review").open) $("bill-review").showModal();
+}
+
+$("bills-import").addEventListener("click", () => $("bills-file").click());
+$("bills-file").addEventListener("change", async ({ target }) => {
+  const file = target.files?.[0];
+  target.value = "";
+  if (!file) return;
+  billStatus("bills-status", "");
+  try {
+    const r = await fetch("/api/bills?name=" + encodeURIComponent(file.name), { method: "POST", headers: { "Content-Type": "text/csv" }, body: file });
+    if (!r.ok) throw new Error(r.status === 413 ? t("bills.tooLarge") : await r.text());
+    showBill(await r.json());
+    refreshBills();
+  } catch (e) {
+    billStatus("bills-status", billErr(e));
+  }
+});
+
+$("bill-review-delete").addEventListener("click", async () => {
+  if (!billReport || !confirm(t("bills.deleteConfirm", { name: billReport.bill.name }))) return;
+  try {
+    const r = await fetch("/api/bills?id=" + encodeURIComponent(billReport.bill.id), { method: "DELETE" });
+    if (!r.ok) throw new Error(await r.text());
+    $("bill-review").close();
+    refreshBills();
+  } catch (e) {
+    billStatus("bill-review-status", billErr(e));
+  }
+});
+
+// The bill-over-estimate ratio becomes a dated multiplier for the agents
+// behind the matched rows, on top of whatever undated one they have (the
+// estimate already includes it).
+$("bill-review-apply").addEventListener("click", async () => {
+  const rep = billReport;
+  if (!rep?.multiplier) return;
+  const from = rep.from, to = nextDay(rep.to);
+  const who = rep.sources.map(label).join(", ");
+  if (!confirm(t("bills.applyConfirm", { m: rep.multiplier, from, to, who }))) return;
+  try {
+    const doc = await (await fetch("/api/prices", { cache: "no-store" })).json();
+    doc.multipliers ||= {};
+    doc.multipliers.sources ||= {};
+    for (const src of rep.sources) {
+      const cur = doc.multipliers.sources[src];
+      const base = typeof cur === "number" ? cur : Array.isArray(cur) ? (cur.find((x) => !x.from && !x.to)?.value ?? 1) : 1;
+      const span = { value: Math.round(base * rep.multiplier * 1000) / 1000, from, to };
+      doc.multipliers.sources[src] = Array.isArray(cur) ? [...cur, span] : cur == null ? [span] : [span, { value: cur }];
+    }
+    priceDoc = await post("/api/prices", doc);
+    priceDoc.models ||= [];
+    priceDoc.multipliers ||= {};
+    priceDoc.multipliers.sources ||= {};
+    renderPrices();
+    $("bill-review-apply").disabled = true;
+    billStatus("bill-review-status", t("bills.applied", { who }));
+  } catch (e) {
+    billStatus("bill-review-status", billErr(e));
+  }
+});
+
 function renderPrices() {
   const table = $("price-rows");
   table.replaceChildren();
@@ -2418,23 +2733,150 @@ function renderPrices() {
     tr.append(td);
     table.append(tr);
   });
+  for (const r of document.querySelectorAll('input[name="cost-mode"]')) r.checked = r.value === (priceDoc.costMode || "calculate");
   const mult = $("mult-rows");
   mult.replaceChildren();
   for (const src of (settingsView ? settingsView.sources : []).filter((x) => (x.enabled && x.detected) || priceDoc.multipliers.sources[x.id] != null)) {
+    const current = priceDoc.multipliers.sources[src.id];
+    if (Array.isArray(current)) {
+      mult.append(multSpanEditor(src, current));
+      continue;
+    }
     const lab = el("label");
     const input = el("input");
     input.type = "number";
     input.min = "0";
     input.step = "0.05";
     input.placeholder = "1";
-    input.value = priceDoc.multipliers.sources[src.id] ?? "";
+    input.value = current ?? "";
     input.addEventListener("input", () => {
       if (input.value === "") delete priceDoc.multipliers.sources[src.id];
       else priceDoc.multipliers.sources[src.id] = Number(input.value);
     });
-    lab.append(dot(src.id), el("span", "", src.label), el("span", "muted", "×"), input);
+    const toSpans = el("button", "link small", t("prices.multBySpan"));
+    toSpans.type = "button";
+    toSpans.addEventListener("click", () => {
+      const v = input.value === "" ? 1 : Number(input.value);
+      const now = new Date();
+      const first = new Date(now.getFullYear(), now.getMonth(), 1);
+      priceDoc.multipliers.sources[src.id] = [{ value: v, from: localDate(first), to: localDate(nextMonth(first)) }, { value: v }];
+      renderPrices();
+    });
+    lab.append(dot(src.id), el("span", "", src.label), el("span", "muted", "×"), input, toSpans);
     mult.append(lab);
   }
+}
+
+function nextMonth(d) { return new Date(d.getFullYear(), d.getMonth() + 1, d.getDate()); }
+function parseLocalDate(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
+
+function localDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+// multSpanOverlap names the first two dated spans that overlap ("" when
+// none). Bounds are local dates, so they compare as strings; "to" is
+// exclusive, a missing bound is open.
+function multSpanOverlap(spans) {
+  const dated = spans.filter((x) => x.from || x.to);
+  for (let i = 0; i < dated.length; i++) {
+    for (const b of dated.slice(i + 1)) {
+      const a = dated[i];
+      if ((a.from || "") < (b.to || "\uffff") && (b.from || "") < (a.to || "\uffff")) {
+        const name = (x) => `${x.from || "…"}–${x.to || "…"}`;
+        return t("prices.multOverlap", { a: name(a), b: name(b) });
+      }
+    }
+  }
+  return "";
+}
+
+// multSpanEditor edits an agent's multipliers by date: one row a span,
+// and the undated one as "other times".
+function multSpanEditor(src, spans) {
+  const box = el("div", "mult-spans");
+  const head = el("label");
+  const collapse = el("button", "link small", t("prices.multCollapse"));
+  collapse.type = "button";
+  const undated = spans.filter((x) => !x.from && !x.to);
+  collapse.disabled = spans.length > 1 || undated.length !== 1;
+  tipText(collapse, t("prices.multCollapseTip"));
+  collapse.addEventListener("click", () => {
+    priceDoc.multipliers.sources[src.id] = undated[0].value;
+    renderPrices();
+  });
+  head.append(dot(src.id), el("span", "", src.label), el("span", "muted small", t("prices.multSpansLabel")), collapse);
+  const list = el("div", "span-list");
+  const err = el("p", "err");
+  const check = () => {
+    err.textContent = multSpanOverlap(spans);
+    err.hidden = !err.textContent;
+  };
+  const changed = () => {
+    priceDoc.multipliers.sources[src.id] = spans;
+    check();
+  };
+  const value = (x) => {
+    const v = el("input");
+    v.type = "number";
+    v.min = "0";
+    v.step = "0.05";
+    v.value = x.value ?? 1;
+    v.setAttribute("aria-label", t("prices.multValue"));
+    v.addEventListener("input", () => {
+      x.value = v.value === "" ? 1 : Number(v.value);
+      changed();
+    });
+    return v;
+  };
+  const remove = (x) => {
+    const b = el("button", "x", "✕");
+    b.type = "button";
+    b.setAttribute("aria-label", t("prices.multRemove"));
+    b.addEventListener("click", () => {
+      spans.splice(spans.indexOf(x), 1);
+      if (!spans.length) delete priceDoc.multipliers.sources[src.id];
+      renderPrices();
+    });
+    return b;
+  };
+  const dated = spans.filter((x) => x.from || x.to).sort((a, b) => (b.from || "").localeCompare(a.from || ""));
+  for (const x of dated) {
+    const row = el("div", "span-row");
+    const bound = (key, label) => {
+      const d = el("input");
+      d.type = "date";
+      d.value = x[key] || "";
+      d.setAttribute("aria-label", label);
+      d.addEventListener("change", () => {
+        if (d.value) x[key] = d.value;
+        else delete x[key];
+        changed();
+      });
+      return d;
+    };
+    row.append(bound("from", t("prices.multFrom")), el("span", "muted", t("prices.multTo")), bound("to", t("prices.multUntil")), value(x), remove(x));
+    list.append(row);
+  }
+  for (const x of undated) {
+    const row = el("div", "span-row");
+    const other = el("span", "muted small", t("prices.multOther"));
+    other.style.gridColumn = "1 / 4";
+    row.append(other, value(x), remove(x));
+    list.append(row);
+  }
+  const add = el("button", "link span-add", t("prices.multAdd"));
+  add.type = "button";
+  add.addEventListener("click", () => {
+    // a month that starts where the latest span ends
+    const ends = spans.map((x) => x.to || x.from).filter(Boolean).sort();
+    const from = ends.length ? parseLocalDate(ends[ends.length - 1]) : new Date();
+    spans.push({ value: 1, from: localDate(from), to: localDate(nextMonth(from)) });
+    renderPrices();
+  });
+  box.append(head, list, add, err);
+  check();
+  return box;
 }
 
 function applySettingsView() {
@@ -2442,6 +2884,7 @@ function applySettingsView() {
   applyTheme(settingsView.settings.theme);
   NUMBERS = settingsView.settings.numbers || "metric";
   setCurrency(settingsView);
+  applyPrivacy(!!settingsView.settings.privacy);
   applyI18n();
   renderSettings();
   if (snap) render(snap);
@@ -2471,10 +2914,10 @@ $("set-alert-quota").addEventListener("change", (e) => {
   const q = e.target.value.split(/[,，\s]+/).map(Number).filter((x) => x > 0 && x <= 100);
   patchNested("alerts", { quota: q });
 });
-for (const [id, key] of [["set-alert-pace", "pace"], ["set-alert-budget", "budget"], ["set-alert-peak", "peak"], ["set-alert-cost-jump", "costJump"]]) {
+for (const [id, key] of [["set-alert-pace", "pace"], ["set-alert-budget", "budget"], ["set-alert-peak", "peak"], ["set-alert-slow", "slow"], ["set-alert-cost-jump", "costJump"], ["set-alert-expiring", "expiring"]]) {
   $(id).addEventListener("change", (e) => patchNested("alerts", { [key]: e.target.checked }));
 }
-for (const [id, key] of [["set-alert-cost-percent", "costJumpPercent"], ["set-alert-cost-usd", "costJumpUSD"]]) {
+for (const [id, key] of [["set-alert-cost-percent", "costJumpPercent"], ["set-alert-cost-usd", "costJumpUSD"], ["set-alert-expiring-percent", "expiringPercent"]]) {
   $(id).addEventListener("change", ({ target }) => {
     if (target.validity.valid && target.valueAsNumber > 0) patchNested("alerts", { [key]: target.valueAsNumber });
     else target.value = curSettings().alerts[key];
@@ -3151,6 +3594,12 @@ $("open-data").addEventListener("click", () => post("/api/open", { target: "data
 $("open-library").addEventListener("click", () => post("/api/library/open").catch(() => {}));
 $("prices-editor").addEventListener("toggle", (e) => { if (e.target.open) loadPrices(); });
 $("price-add").addEventListener("click", () => { priceDoc.models.push({ id: "", prices: {} }); renderPrices(); });
+for (const r of document.querySelectorAll('input[name="cost-mode"]')) {
+  r.addEventListener("change", () => {
+    if (r.value === "calculate") delete priceDoc.costMode;
+    else priceDoc.costMode = r.value;
+  });
+}
 $("prices-save").addEventListener("click", async () => {
   priceDoc.models = priceDoc.models.filter((m) => m.id);
   try {
@@ -3168,6 +3617,7 @@ $("prices-save").addEventListener("click", async () => {
 for (const fmtName of ["csv", "json"]) {
   $("export-" + fmtName).addEventListener("click", async () => {
     const st = $("export-status");
+    if (PRIVATE && !confirm(t("privacy.exportConfirm"))) return;
     try {
       const r = await post("/api/export", { period: prefs.period, format: fmtName });
       st.replaceChildren(document.createTextNode(t("export.saved", { p: r.path }) + " "));
@@ -3209,6 +3659,7 @@ $("set-menubar-source").addEventListener("change", (e) => {
 
 function render(s) {
   for (const src of s.sources || []) sourceInfo[src.id] = { label: src.label, color: src.color };
+  syncPrivacy(!!s.privacy);
   $("loading").hidden = s.ready;
   renderPriceActions();
   if (prefs.tab === "settings") {
@@ -3257,6 +3708,7 @@ async function start() {
     applyTheme(settingsView.settings.theme);
     NUMBERS = settingsView.settings.numbers || "metric";
     setCurrency(settingsView);
+    applyPrivacy(!!settingsView.settings.privacy);
   } catch { /* defaults */ }
   applyI18n();
   fetch("/api/locale", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ lang: navigator.language || "" }) }).catch(() => {});
@@ -3312,6 +3764,7 @@ async function start() {
     quotaHistoryRequest = undefined;
   });
   $("quit").addEventListener("click", () => fetch("/api/quit", { method: "POST" }));
+  startFeatures();
   showSettingsSection(prefs.settingsSection || "general");
   showTab(prefs.tab || "overview");
   window.addEventListener("hashchange", openCostAlertLink);
@@ -3329,4 +3782,4 @@ async function start() {
   tick();
   setInterval(tick, 1000);
 }
-start();
+// start() runs from features.js, the last script

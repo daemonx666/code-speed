@@ -275,6 +275,7 @@ func (p *parser) sideCall(e entry, ts int64, guardAPI, hasModel bool) {
 	if hasModel {
 		r.Model, r.Provider = e.model, e.provider
 	}
+	r.RecordUSD(u.Get("cost.total").Float())
 	p.sink.Response(r)
 }
 
@@ -350,6 +351,7 @@ func (p *parser) assistant(e entry, m gjson.Result, ts int64) {
 		if failed {
 			r.StartMs = 0
 		}
+		r.RecordUSD(u.Get("cost.total").Float())
 		p.st.Model = r.Model
 		p.st.Context = t.Input
 		p.sink.Response(r)

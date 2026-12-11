@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -73,8 +74,14 @@ func TestFixtures(t *testing.T) {
 	var traces []trace
 	json.Unmarshal(all["_traces"], &traces)
 
-	dedup := source.NewDedup()
+	// one dedup per data folder, as each source has its own
+	dedups := map[string]*source.Dedup{}
 	for _, rel := range order {
+		folder, _, _ := strings.Cut(rel, "/")
+		if dedups[folder] == nil {
+			dedups[folder] = source.NewDedup()
+		}
+		dedup := dedups[folder]
 		var exp expFile
 		if err := json.Unmarshal(all[rel], &exp); err != nil {
 			t.Fatal(err)
@@ -131,6 +138,9 @@ func TestFixtures(t *testing.T) {
 }
 
 func TestSpec(t *testing.T) {
+	if s, ok := source.Lookup(CodeBuddy); !ok || s.Label != "CodeBuddy" || s.Color != "#7c3aed" {
+		t.Errorf("codebuddy spec %+v", s)
+	}
 	s, ok := source.Lookup(WorkBuddy)
 	if !ok || s.Label != "WorkBuddy" || s.Color != "#06b6d4" || s.Poller != nil {
 		t.Errorf("spec %+v", s)
@@ -159,7 +169,7 @@ func TestRootsAndMatch(t *testing.T) {
 		t.Error("roots without home")
 	}
 	// discovery over the fixture tree, root = the copied data folder
-	for _, c := range []struct{ dir, list string }{{"workbuddy-cn", "projects"}, {"workbuddy-ai", "projects"}} {
+	for _, c := range []struct{ dir, list string }{{"workbuddy-cn", "projects"}, {"workbuddy-ai", "projects"}, {"codebuddy", "projects"}} {
 		td, _ := filepath.Abs("testdata")
 		base := filepath.Join(td, c.dir, c.list)
 		rootMu.Lock()
@@ -195,12 +205,31 @@ func TestRootsAndMatch(t *testing.T) {
 			t.Errorf("%s: discovered %v, want %d files", c.dir, got, want)
 		}
 	}
-	// the CodeBuddy CLI folder is not a WorkBuddy root
-	rootMu.Lock()
-	knownRoot = map[string]bool{filepath.Join(home, ".workbuddy", "projects"): true}
-	rootMu.Unlock()
-	if match(filepath.Join(home, ".codebuddy", "projects", "a", "b.jsonl")) {
-		t.Error("codebuddy matched")
+	// the CodeBuddy CLI folder is its own source, not a WorkBuddy root
+	if r := roots(home, ".workbuddy"); slices.Contains(r, filepath.Join(home, ".codebuddy", "projects")) {
+		t.Errorf("WorkBuddy roots include CodeBuddy's: %v", r)
+	}
+	if r := roots(home, ".codebuddy"); len(r) != 1 || r[0] != filepath.Join(home, ".codebuddy", "projects") {
+		t.Errorf("CodeBuddy roots = %v", r)
+	}
+	t.Setenv("CODEBUDDY_CONFIG_DIR", filepath.Join(home, "cb"))
+	if r := roots(home, ".codebuddy"); len(r) != 1 || r[0] != filepath.Join(home, "cb", "projects") {
+		t.Errorf("CodeBuddy roots with CODEBUDDY_CONFIG_DIR = %v", r)
+	}
+	if r := roots(home, ".workbuddy"); r[0] != filepath.Join(home, ".workbuddy", "projects") {
+		t.Errorf("WorkBuddy follows CODEBUDDY_CONFIG_DIR: %v", r)
+	}
+	cbFile := filepath.Join(home, ".codebuddy", "projects", "slug", "s.jsonl")
+	cloudFile := filepath.Join(home, ".codebuddy", "projects", "cloud", "s.jsonl")
+	for _, f := range []string{cbFile, cloudFile} {
+		os.MkdirAll(filepath.Dir(f), 0o755)
+		os.WriteFile(f, []byte("{}\n"), 0o600)
+	}
+	if !match(cbFile) {
+		t.Error("codebuddy transcript not matched")
+	}
+	if match(cloudFile) {
+		t.Error("codebuddy cloud folder matched")
 	}
 }
 

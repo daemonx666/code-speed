@@ -22,13 +22,16 @@
 | --- | --- |
 | **Speed** | The live output rate of every agent at once (tok/s over the last 3 seconds, stacked by agent) and what it costs per hour at API price, each session's recent speed, today's average and peak, and the last reply with its time to first token. On macOS the live rate sits beside the menu bar icon. |
 | **Usage and cost** | Tokens (input, cache reads, cache writes, output), cache hit rate, requests and API-price cost for a **day, week, month, year or everything**, charted by hour, day or month (with an axis and the average) and broken down **by agent, by model and by project**, each against the period before. Click a bar to narrow the tables to that day, hour or month; sort and filter the tables. |
-| **Speed by model** | For any period, each model's output speed as a band from its slow tenth to its fast tenth with the median marked, and its median and 95th-percentile time to first token, fastest first. Kept as small per-day histograms, so a year of it stays a few hundred KB. |
+| **Speed by model** | For any period, each model's output speed as a band from its slow tenth to its fast tenth with the median marked, and its median and 95th-percentile time to first token, fastest first, each against its usual speed (the same model over the 14 days before: "12 % faster", "as usual" within 5 %), and fast-mode requests as rows of their own. Kept as small per-day histograms, so a year of it stays a few hundred KB. |
+| **Concurrency** | For any period, how long agents were generating, how long two or more at once, and the most and average requests at once, by hour or by day, for every agent or one. Usage also splits **by mode** (standard and fast). |
 | **By reasoning effort** | Usage, speed and cost split by the reasoning effort each request asked for (Codex's `low` … `xhigh`, Claude Code's effort levels), per agent, for any period. |
-| **Floating orb** | An optional small window above all others, on every Space and over full-screen apps: the live speed, today's cost, a ring in each agent's colour, and a dot when a provider has an incident. Drag it anywhere; it stays there. |
+| **Floating orb** | An optional small window above all others, on every Space and over full-screen apps: the live speed, today's cost, a ring in each agent's colour, and a dot when a provider has an incident. Drag it anywhere; it stays there. Or make it an **edge dock**: a thin strip on the left or right edge of the screen that opens into a card while the pointer rests on it. Optionally the live speed gets a tier title (Walk, Sprint … Warp). |
+| **Privacy mode** | One switch (Settings, the tray menu or a shortcut) hides amounts, project names, session titles and paths everywhere, for screen sharing and recording; the menu bar shows the icon alone and notifications leave amounts out. |
+| **Sharing** | A year in review as a 1080×1350 PNG (copy or save; no project names, the cost only when ticked), a GitHub profile card as a static SVG with up to 4 readings, and the activity calendar as PNG or SVG; saved to Downloads, never over a file. |
 | **Service status** | Links to the status pages of Claude, OpenAI, GitHub, Cursor, xAI, Google Gemini, DeepSeek, Moonshot, MiniMax, Factory, Windsurf, Augment, Mistral, Groq, Fireworks and OpenRouter; the current state and today's incidents of those with a public feed, read every 10 minutes (on by default, turn it off in Settings; a page that can't be reached is retried after 10 minutes, then less and less often, up to every 6 hours). By default it follows the agents you use. |
 | **Activity** | A 53-week calendar of the days you used an agent, with the current and longest streak, active days and the busiest day. |
 | **Sessions** | Today's or the week's sessions with their totals; open one for every request: tokens, speed, time to first token and cost (read again from the session's own log). |
-| **Reminders** | Desktop notifications when a quota reaches 80 % / 95 %, when it would run out before resetting, when the day's or month's spend reaches 80 % / 100 % of a budget, and (opt-in) a new speed record; each once per window, day or month. |
+| **Reminders** | Desktop notifications when a quota reaches 80 % / 95 %, when it would run out before resetting, (opt-in) when a weekly quota resets within 24 hours with much of it left, when the day's or month's spend reaches 80 % / 100 % of a budget, (opt-in) a new speed record, and (opt-in) a model clearly slower than usual over the last hour; each once per window, day or month (a slow model once every 3 hours). |
 | **Budget, currency, export** | Daily and monthly budgets with progress on the overview; costs shown in USD or 12 other currencies at a rate you set; CSV or JSON export by day, agent and model to Downloads. |
 | **System** | One instance at a time (opening it again shows the panel), start at login (LaunchAgent, the Run key, XDG autostart), a global shortcut for the panel, an opt-in daily update check against GitHub releases that can install the update in place (download, SHA-256 check against the release, swap, restart; automatically if you turn that on), an opt-in daily price-table update, and an in-app editor for custom prices. |
 | **Where logs are read** | More log folders per agent, more home folders (another user's, a mounted machine's, a backup) searched like your own, and on Windows the agents inside WSL. Changing an agent's folders rereads its history once. |
@@ -36,8 +39,15 @@
 | **Context** | How full each active session's context window is (used / limit), per session. |
 | **Skills & MCP** | One library of skills and MCP servers for every agent, in its own window (tray menu or Settings): import what your agents already have, tick which agents (and which projects) get each one, and code-speed writes it in each agent's own place and format — `~/.claude.json`, Codex's `config.toml`, Goose's `config.yaml`, … — keeping the rest of the file, its comments and order. Unticking takes it out again; a server or skill you changed in an agent is left alone until you choose. Every change is backed up first and can be restored. `code-speed library` lists it in the terminal. |
 | **Quotas** | Claude's 5-hour and weekly limits (through Claude Code's status line, when turned on), Codex's 5-hour and weekly limits, Grok Build's credits and Cursor's monthly included usage (when Cursor is turned on), with when each resets and its **pace**: whether you use it faster than time passes, and when it runs out at that rate. |
+| **Quota history** | Click the quota card for the current window's curve and readings, and every window of the past 31 days with its peak, use, cost and the idle time between windows; windows reset early are marked. Past windows are kept from this version on. |
+| **Cache countdown** | An idle Claude session's row shows how long its prompt cache has left (the 5-minute or the 1-hour tier) and strikes it through once it lapses, so you know before the next request whether it writes the cache again at full price. |
+| **Session search** | ⌘K / Ctrl+K searches the messages of every agent's sessions; click a result to read it in context. |
+| **Cost change attribution** | Click today's cost to see which project, model or tool the change against the previous period comes from. |
+| **Cost mode and bill reconciliation** | Count cost from tokens (the default), take the cost the tool logged where there is one (Pi, Cline / Roo / Kilo, OpenCode), or count only logged costs; a request's detail shows both and the difference. Import a provider's cost CSV (date, model and cost columns) to compare the bill with the local estimate by day and model, and turn the gap into a multiplier for those dates in one click. A bill only compares; usage data isn't changed. |
+| **Project names** | Give a project another name in the by-project table (kept by folder name; hover for the original); the sessions page and `code-speed stats … project` use it too. |
+| **iCloud sync (macOS)** | Macs on the same Apple ID merge their daily usage summaries through iCloud Drive, with a per-device view in Stats; sessions, keys and settings stay on each Mac. |
 
-Every agent has its own colour across the panel. Settings choose the language (English, 简体中文 or the system's), what the menu bar shows (live speed, speed and today's cost, today's cost, or the icon alone), the appearance, and which agents are read, in what order they are listed and which ones the overview leaves out (still counted). Replies still being written are flagged, since their numbers can change.
+Every agent has its own colour across the panel. Settings choose the language (English, 简体中文 or the system's), what the menu bar shows (live speed, speed and today's cost, today's cost, the icon alone, or up to three readings of your choice), the appearance, and which agents are read, in what order they are listed and which ones the overview leaves out (still counted). Replies still being written are flagged, since their numbers can change.
 
 ### Supported agents
 
@@ -56,6 +66,7 @@ Every agent has its own colour across the panel. Settings choose the language (E
 | Antigravity | `~/.gemini/antigravity*/conversations/*.db`, read-only | yes | yes | — | — |
 | Qoder, Qoder CLI | Qoder's `local.db`; `~/.qoder/projects` | yes | yes | yes | — |
 | WorkBuddy, WorkBuddy AI | `~/.workbuddy/projects`, `~/.workbuddy-ai/projects` | yes | yes | — | — |
+| CodeBuddy | `~/.codebuddy/projects` (`CODEBUDDY_CONFIG_DIR`), WorkBuddy's format | yes | yes | — | — |
 | ZCode | `~/.zcode/cli/db/db.sqlite`, read-only | yes | yes | — | — |
 | Hermes Agent | `~/.hermes/logs` (`HERMES_HOME`) | yes | yes | — | — |
 | OpenClaw | `~/.openclaw/agents/*/agent/openclaw-agent.sqlite` | yes | yes | — | — |
@@ -118,11 +129,12 @@ Open the app: an icon appears in the menu bar (macOS) or system tray (Windows, L
 The same binary is a command-line tool:
 
 ```
-code-speed            open the app (the terminal-only build runs watch)
+code-speed            open the app (the terminal-only build opens the terminal UI, or runs watch without a terminal)
+code-speed tui        a full-screen terminal UI: overview, stats, speeds, quotas, sessions
 code-speed watch      one live line, refreshed every second
 code-speed today      today's usage and cost by agent and model
 code-speed week       the last 7 days
-code-speed stats [day|week|month|year|all] [agent|model|project]
+code-speed stats [day|week|month|year|all] [agent|model|project|effort|mode]
 code-speed claude-quota on|off|status
 code-speed quota      subscription limits and when they reset
 code-speed json       everything as one JSON snapshot
@@ -144,7 +156,7 @@ By agent
 ## Plugins, custom prices and API keys
 
 - **Plugins.** Add an agent code-speed doesn't know without rebuilding it: a folder with a `plugin.json` in the plugins folder. A `jsonl` plugin says which log lines are replies and where their model, times and tokens are (no code); a `command` plugin is a program in any language that prints JSON lines (responses, quotas, sessions), off until turned on since it runs code. See [docs/plugins.md](docs/plugins.md) and [examples/plugins](examples/plugins); `code-speed plugin test <folder>` checks one.
-- **Custom prices.** `custom-prices.json` adds or overrides model prices (an API relay's model names, a private deployment) and scales what an agent or provider costs (a relay at 30 % of list price). `code-speed prices` shows it.
+- **Custom prices.** `custom-prices.json` adds or overrides model prices (an API relay's model names, a private deployment) and scales what an agent or provider costs (a relay at 30 % of list price), optionally by date span (matched on when the request ended, say a month's promotion). After changing prices or multipliers, reprice a period to apply them to days already counted. `code-speed prices` shows it.
 - **API keys, relays and clouds.** Claude Code and Codex write the same logs on a subscription, an API key, a relay (`ANTHROPIC_BASE_URL`, a Codex `model_provider`), Bedrock or Vertex, so speed, usage, context and cost work the same; a relay's own model names need a custom price.
 
 ## How the numbers are made
@@ -183,7 +195,7 @@ Measured on an M-series Mac with 7 months of real logs (3.8 GB, about 40,000 rep
 | Running | ~16 MB (terminal), ~60 MB (app, plus the system webview's own process); ~0 % CPU |
 | History file | ~85 KB for 7 months |
 
-About 6 MB of the binary is the pure-Go SQLite reader that OpenCode and Cursor need, and 2 MB the HTTPS client for Cursor.
+About 6 MB of the binary is the pure-Go SQLite reader that OpenCode and Cursor need, and 2 MB the HTTPS client for Cursor; the terminal UI (Bubble Tea, Lip Gloss) adds about 1.2 MB.
 
 It polls instead of watching the file system, identically on every OS: the few files changed in the last 15 minutes once a second, a walk for new files every 10 seconds, and databases every 5 seconds.
 
@@ -248,6 +260,9 @@ internal/update     release check and in-place install
 internal/library    the Skills & MCP library: targets, apply, backups; mcpfmt: each agent's MCP format
 internal/edit       format-preserving JSON, TOML and YAML edits (from magpie)
 internal/cli        commands and formatting
+internal/tui        the terminal UI (code-speed tui)
+internal/share      the year in review, GitHub card and activity calendar as SVG
+internal/privacy    privacy mode's masking of the panel's answers
 build/              icons, Info.plist, .desktop, nfpm, NSIS installer, devui
 packaging/          Homebrew cask, Scoop, winget and AUR manifests (render.sh)
 ```

@@ -99,11 +99,13 @@ func quantiles(h map[int]int64, scale float64, qs ...float64) (int64, []float64)
 		want = max(want, 1)
 		var seen int64
 		for _, b := range keys {
-			seen += h[b]
-			if seen >= want {
-				out[i] = mid(b) * scale
+			if seen+h[b] >= want {
+				// spread the bucket's replies evenly (in log scale) across it
+				f := (float64(want-seen) - 0.5) / float64(h[b])
+				out[i] = math.Exp2((float64(b)+f)/perOctave) * scale
 				break
 			}
+			seen += h[b]
 		}
 	}
 	return n, out
@@ -125,14 +127,21 @@ type SpeedRow struct {
 	First50  float64 `json:"first50,omitempty"`
 	First95  float64 `json:"first95,omitempty"`
 	Requests int64   `json:"requests"`
+	// Fast: the model's fast-mode requests, a row of their own
+	Fast bool `json:"fast,omitempty"`
+	// Base is the same model and mode over the 14 days before the period,
+	// nil when there is none to compare with (see baseline.go)
+	Base *SpeedBase `json:"base,omitempty"`
+	// SlowNow: its replies of the last hour are clearly slower than Base
+	SlowNow bool `json:"slowNow,omitempty"`
 }
 
 // speedRows ranks models by median speed; models with too few timed
 // replies come last, by first-content time, or are left out.
-func speedRows(dists map[modelKey]*Dist, reqs map[modelKey]*Agg) []SpeedRow {
+func speedRows(dists map[distKey]*Dist, reqs, fast map[modelKey]*Agg) []SpeedRow {
 	var out []SpeedRow
 	for k, d := range dists {
-		r := SpeedRow{Source: k.Source, Label: k.Source.Label(), Model: k.Model}
+		r := SpeedRow{Source: k.Source, Label: k.Source.Label(), Model: k.Model, Fast: k.Fast}
 		var v []float64
 		if r.Timed, v = quantiles(d.Speed, 1, 0.1, 0.5, 0.9); r.Timed >= minReplies {
 			r.P10, r.P50, r.P90 = v[0], v[1], v[2]
@@ -143,8 +152,15 @@ func speedRows(dists map[modelKey]*Dist, reqs map[modelKey]*Agg) []SpeedRow {
 		if r.P50 == 0 && r.First50 == 0 {
 			continue
 		}
-		if a := reqs[k]; a != nil {
-			r.Requests = a.Requests
+		f := fast[k.model()]
+		switch {
+		case k.Fast && f != nil:
+			r.Requests = f.Requests
+		case !k.Fast && reqs[k.model()] != nil:
+			r.Requests = reqs[k.model()].Requests
+			if f != nil {
+				r.Requests -= f.Requests
+			}
 		}
 		out = append(out, r)
 	}
@@ -156,7 +172,10 @@ func speedRows(dists map[modelKey]*Dist, reqs map[modelKey]*Agg) []SpeedRow {
 		if a.First50 != b.First50 {
 			return a.First50 < b.First50
 		}
-		return a.Label+a.Model < b.Label+b.Model
+		if a.Label+a.Model != b.Label+b.Model {
+			return a.Label+a.Model < b.Label+b.Model
+		}
+		return !a.Fast
 	})
 	return out
 }

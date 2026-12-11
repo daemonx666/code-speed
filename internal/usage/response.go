@@ -123,6 +123,17 @@ type Response struct {
 	// "medium", "high", …), "" when the log doesn't say
 	Effort string `json:"effort,omitempty"`
 	Final  bool   `json:"final"` // the usage is the final one
+	// RecordedMicro is the cost the tool itself wrote in its log, in
+	// micro-USD; 0 when it wrote none (Pi, Cline, OpenCode write one)
+	RecordedMicro int64 `json:"recordedMicro,omitempty"`
+}
+
+// RecordUSD keeps a cost the tool logged, in USD; zero, negative or
+// non-finite amounts are no record.
+func (r *Response) RecordUSD(usd float64) {
+	if usd > 0 && usd < 1e6 {
+		r.RecordedMicro = int64(usd*1e6 + 0.5)
+	}
 }
 
 // Interval is the response's timed span [start', end] with the minimum

@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样稿 · 边缘停靠条</title>
+<style>
+  /* 样稿页面框架，不进入产品 */
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+    --page: #f4f4f6; --ink: #1c1c21; --soft: #6b6b74;
+    /* 和悬浮球一致的配色 */
+    --pill: rgba(255, 255, 255, .96); --fg: #1c1c21; --muted: #85858d; --ring: #e6e6eb; --edge: rgba(20, 22, 30, .16);
+    --accent: #4f46e5;
+    --wall: linear-gradient(135deg, #c9d6ff 0%, #e2e2e2 55%, #f6d5c4 100%);
+  }
+  :root.dark {
+    --page: #18181b; --ink: #ededf1; --soft: #9a9aa3;
+    --pill: rgba(35, 35, 39, .96); --fg: #ededf1; --muted: #8b8b94; --ring: #3a3a42; --edge: rgba(255, 255, 255, .12);
+    --accent: #a5b4fc;
+    --wall: linear-gradient(135deg, #1f2a44 0%, #23232a 55%, #3b2a2a 100%);
+  }
+  html, body { margin: 0; background: var(--page); color: var(--ink); font: 13px/1.5 var(--font); }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 24px 60px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .lead { color: var(--soft); margin: 0 0 18px; font-size: 12.5px; }
+  .toggle { position: fixed; right: 16px; top: 12px; font: inherit; font-size: 12px; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--edge); background: var(--pill); color: var(--fg); cursor: pointer; }
+  .opt { display: grid; grid-template-columns: 240px 1fr; gap: 18px; margin: 0 0 22px; padding: 16px; border-radius: 12px; background: color-mix(in srgb, var(--pill) 70%, transparent); border: 1px solid var(--edge); }
+  .opt h2 { font-size: 15px; margin: 0 0 4px; }
+  .opt h2 b { color: var(--accent); margin-right: 6px; }
+  .opt p { margin: 0 0 6px; font-size: 12px; color: var(--soft); }
+  .opt ul { margin: 0; padding-left: 16px; font-size: 12px; color: var(--soft); }
+  .scenes { display: flex; gap: 14px; flex-wrap: wrap; }
+  .scene { flex: none; }
+  .scene .cap { font-size: 11px; color: var(--soft); margin-bottom: 4px; }
+  /* 一块桌面的右边缘，按实际尺寸画（1 CSS px = 1 屏幕点） */
+  .desk { position: relative; width: 250px; height: 170px; background: var(--wall); border-radius: 8px; overflow: hidden; }
+  .desk .win { position: absolute; right: 0; top: 25px; }
+  .zoom { zoom: 1.6; }
+
+  /* —— 共用：环（和悬浮球同一个） —— */
+  .ring { position: relative; width: 26px; height: 26px; flex: none; border-radius: 50%;
+    background: conic-gradient(#d97757 0 250deg, #5b7cf0 250deg 330deg, var(--ring) 330deg); }
+  .ring::after { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: var(--pill); }
+  .num { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -.01em; color: var(--fg); }
+  .num small { font-size: 10px; font-weight: 500; color: var(--muted); margin-left: 2px; letter-spacing: 0; }
+  .muted { font-size: 10.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .tier { font-size: 10px; font-weight: 600; color: var(--accent); }
+  .go { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); font-size: 12px; flex: none; }
+
+  /* —— A 胶囊把手 —— */
+  .a-strip { width: 14px; height: 120px; display: flex; align-items: center; justify-content: flex-end; }
+  .a-strip i { display: block; width: 5px; height: 56px; margin-right: 3px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 45%, transparent); box-shadow: 0 0 0 .5px var(--edge); }
+  .a-strip.on i { background: linear-gradient(#d97757 0 72%, #5b7cf0 72%); box-shadow: 0 0 8px rgba(217,119,87,.55); height: 64px; }
+  .a-card { width: 196px; height: 92px; padding: 4px 4px 4px 0; box-sizing: border-box; }
+  .a-card > div { height: 100%; box-sizing: border-box; border-radius: 14px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge), 0 6px 18px rgba(0,0,0,.14); padding: 10px 10px 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+  .a-top { display: flex; align-items: center; gap: 8px; }
+  .a-top .t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+  .row > * { white-space: nowrap; }
+  .bar { height: 4px; border-radius: 2px; background: var(--ring); display: flex; overflow: hidden; }
+  .bar i { height: 100%; }
+  .row { display: flex; justify-content: space-between; align-items: baseline; }
+
+  /* —— B 速度刻度 —— */
+  .b-strip { width: 14px; height: 120px; display: flex; align-items: center; justify-content: flex-end; }
+  .b-strip > div { width: 10px; height: 92px; margin-right: 2px; border-radius: 5px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge); display: flex; flex-direction: column-reverse; align-items: center; gap: 4px; padding: 6px 0; box-sizing: border-box; }
+  .b-strip i { width: 4px; height: 4px; border-radius: 50%; background: var(--ring); flex: none; }
+  .b-strip i.lit { background: #d97757; }
+  .b-card { width: 196px; height: 104px; padding: 4px 4px 4px 0; box-sizing: border-box; }
+  .b-card > div { height: 100%; box-sizing: border-box; border-radius: 14px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge), 0 6px 18px rgba(0,0,0,.14); padding: 9px 12px 8px; display: flex; flex-direction: column; }
+  .spark { margin-top: 4px; height: 32px; }
+
+  /* —— C 抽出的悬浮球 —— */
+  .c-strip { width: 22px; height: 120px; display: flex; align-items: center; justify-content: flex-end; }
+  .c-strip > div { width: 18px; height: 58px; border-radius: 9px 0 0 9px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+  .c-strip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ring); }
+  .c-strip.on .dot { background: conic-gradient(#d97757 0 250deg, #5b7cf0 250deg); box-shadow: 0 0 6px rgba(217,119,87,.6); }
+  .c-strip .v { writing-mode: vertical-rl; font-size: 9px; font-weight: 650; color: var(--fg); font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+  .c-strip:not(.on) .v { color: var(--muted); }
+  .c-card { width: 172px; height: 52px; padding: 4px 0 4px 4px; box-sizing: border-box; }
+  .c-card > div { height: 100%; box-sizing: border-box; border-radius: 22px 0 0 22px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge), 0 6px 18px rgba(0,0,0,.14); display: flex; align-items: center; gap: 8px; padding: 0 6px 0 7px; }
+  .c-card .t { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; }
+  .c-card .num { font-size: 15px; }
+
+  .old { opacity: .9 }
+  .old-strip { width: 10px; height: 120px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge); border-radius: 6px 0 0 6px; position: relative; overflow: hidden; }
+  .old-strip i { position: absolute; left: 3px; right: 3px; bottom: 4px; height: 40%; border-radius: 2px; background: #d97757; }
+  .old-card { width: 180px; height: 120px; background: var(--pill); box-shadow: 0 0 0 1px var(--edge); border-radius: 10px; padding: 12px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 4px; }
+</style>
+</head>
+<body>
+<button class="toggle" onclick="document.documentElement.classList.toggle('dark')">切换深浅色</button>
+<div class="wrap">
+  <h1>边缘停靠条 · 三个方案</h1>
+  <p class="lead">每个方案画了三种状态：空闲收起、生成中收起、鼠标停留展开。桌面块是屏幕右边缘，按实际尺寸画（下面一排放大 1.6 倍看细节）。贴左边时左右镜像。悬浮球的圆环和配色沿用，三个方案都比现在的 10px 竖条更窄、更像 macOS 自带的控件。</p>
+
+  <div class="opt">
+    <div>
+      <h2><b>现在</b>（对照）</h2>
+      <p>整条 10×120 的白条贴满边缘，里面一根灰/彩色柱子；展开后是一张很空的卡片。</p>
+      <ul><li>收起时太宽太长，像个滚动条</li><li>展开卡片层次弱，没有阴影</li></ul>
+    </div>
+    <div class="scenes">
+      <div class="scene"><div class="cap">收起</div><div class="desk"><div class="win old-strip"><i></i></div></div></div>
+      <div class="scene"><div class="cap">展开</div><div class="desk"><div class="win old-card"><span class="num">84.2<small>tok/s</small></span><span class="tier">疾走</span><div class="bar"><i style="width:70%;background:#d97757"></i><i style="width:20%;background:#5b7cf0"></i></div><span class="muted">今日 $18.70</span></div></div></div>
+    </div>
+  </div>
+
+  <div class="opt">
+    <div>
+      <h2><b>A</b>胶囊把手</h2>
+      <p>收起时是一根 5px 宽的圆角小把手，离边缘 3px 悬空，像 iPad 的侧拉把手。空闲是半透明灰；生成中按各工具占比分段上色，并带一点柔光。</p>
+      <p>展开是圆角 14px 的卡片：圆环 + 大号速度 + 称号，下面一行按工具分色的占比条和今日费用。</p>
+      <ul><li>最不打扰，收起时几乎不占地方</li><li>窗口：收起 14×120，展开 196×92</li></ul>
+    </div>
+    <div class="scenes">
+      <div class="scene"><div class="cap">空闲收起</div><div class="desk"><div class="win a-strip"><i></i></div></div></div>
+      <div class="scene"><div class="cap">生成中收起</div><div class="desk"><div class="win a-strip on"><i></i></div></div></div>
+      <div class="scene"><div class="cap">展开</div><div class="desk"><div class="win a-card"><div>
+        <div class="a-top"><div class="ring"></div><div class="t"><span class="num">84.2<small>tok/s</small></span><span class="tier">疾走</span></div><span class="go">↗</span></div>
+        <div class="bar"><i style="width:70%;background:#d97757"></i><i style="width:22%;background:#5b7cf0"></i></div>
+        <div class="row"><span class="muted">2 个工具在写</span><span class="muted">今日 $18.70</span></div>
+      </div></div></div></div>
+    </div>
+  </div>
+
+  <div class="opt">
+    <div>
+      <h2><b>B</b>速度刻度</h2>
+      <p>收起时是一条圆角细槽，里面 9 个小点，点亮几个就是速度到了第几档（和 9 档称号对应），用当前最快工具的颜色。不用展开也能大致看出快慢。</p>
+      <p>展开多一条最近 60 秒的速度曲线。</p>
+      <ul><li>信息最多，收起时也能读</li><li>窗口：收起 14×120，展开 196×104</li></ul>
+    </div>
+    <div class="scenes">
+      <div class="scene"><div class="cap">空闲收起</div><div class="desk"><div class="win b-strip"><div><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>
+      <div class="scene"><div class="cap">生成中收起（第 4 档）</div><div class="desk"><div class="win b-strip"><div><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>
+      <div class="scene"><div class="cap">展开</div><div class="desk"><div class="win b-card"><div>
+        <div class="row"><span class="num">84.2<small>tok/s</small></span><span class="tier">疾走</span></div>
+        <svg class="spark" viewBox="0 0 172 32" preserveAspectRatio="none"><path d="M0 28 L10 26 L20 27 L30 20 L40 14 L50 16 L60 10 L70 12 L80 8 L90 11 L100 9 L110 13 L120 7 L130 9 L140 12 L150 10 L160 8 L172 9 L172 32 L0 32 Z" fill="#d97757" opacity=".18"/><path d="M0 28 L10 26 L20 27 L30 20 L40 14 L50 16 L60 10 L70 12 L80 8 L90 11 L100 9 L110 13 L120 7 L130 9 L140 12 L150 10 L160 8 L172 9" fill="none" stroke="#d97757" stroke-width="1.5"/></svg>
+        <div class="row"><span class="muted">最近 60 秒</span><span class="muted">今日 $18.70</span></div>
+      </div></div></div></div>
+    </div>
+  </div>
+
+  <div class="opt">
+    <div>
+      <h2><b>C</b>抽出的悬浮球</h2>
+      <p>收起时是从屏幕边缘探出的一小截半圆标签，上面一个彩色圆点和竖排的速度数字。展开就是悬浮球本身从边缘滑出来：同样的圆环、速度、费用和 ↗。</p>
+      <ul><li>和悬浮球最统一，用户一看就懂</li><li>收起时能直接读到数字</li><li>窗口：收起 22×120，展开 172×52</li></ul>
+    </div>
+    <div class="scenes">
+      <div class="scene"><div class="cap">空闲收起</div><div class="desk"><div class="win c-strip"><div><span class="dot"></span><span class="v">—</span></div></div></div></div>
+      <div class="scene"><div class="cap">生成中收起</div><div class="desk"><div class="win c-strip on"><div><span class="dot"></span><span class="v">84</span></div></div></div></div>
+      <div class="scene"><div class="cap">展开</div><div class="desk"><div class="win c-card" style="top:59px"><div>
+        <div class="ring"></div><div class="t"><span class="num">84.2<small>tok/s</small></span><span class="muted">今日 $18.70 · <span class="tier">疾走</span></span></div><span class="go">↗</span>
+      </div></div></div></div>
+    </div>
+  </div>
+
+  <h1 style="margin-top:28px">放大 1.6 倍</h1>
+  <p class="lead">同上，只看收起状态的细节。</p>
+  <div class="scenes zoom">
+    <div class="scene"><div class="cap">A</div><div class="desk" style="width:80px"><div class="win a-strip on"><i></i></div></div></div>
+    <div class="scene"><div class="cap">B</div><div class="desk" style="width:80px"><div class="win b-strip"><div><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i><i></i><i></i></div></div></div></div>
+    <div class="scene"><div class="cap">C</div><div class="desk" style="width:80px"><div class="win c-strip on"><div><span class="dot"></span><span class="v">84</span></div></div></div></div>
+  </div>
+</div>
+</body>
+</html>

@@ -88,6 +88,9 @@ func TestFormatA(t *testing.T) {
 	if r2.Model != "claude-fallback" || r2.Provider != "cline" {
 		t.Errorf("r2 model %q/%q", r2.Model, r2.Provider)
 	}
+	if r1.RecordedMicro != 10_000 || r2.RecordedMicro != 20_000 {
+		t.Errorf("recorded costs %d %d, want the logged $0.01 and $0.02", r1.RecordedMicro, r2.RecordedMicro)
+	}
 	if r1.Project != "nebula" || r1.Agent != filepath.Join(gs, "tasks", "t1", "ui_messages.json") {
 		t.Errorf("project %q agent %q", r1.Project, r1.Agent)
 	}
@@ -169,8 +172,11 @@ func TestFormatB(t *testing.T) {
 	if main.Model != "anthropic/claude-opus-4.8-fast" || main.Provider != "cline" {
 		t.Errorf("model %q/%q", main.Model, main.Provider)
 	}
+	if main.RecordedMicro != 60_000 {
+		t.Errorf("m4 recorded cost %d, want the logged $0.06", main.RecordedMicro)
+	}
 	first := sink.Resp["cline:b:s1:m2"]
-	if first.StartMs != 1783376868634 || first.EndMs != 1783376873493 {
+	if first.StartMs != 1783376868634 || first.EndMs != 1783376873493 || first.RecordedMicro != 480_000 {
 		t.Errorf("m2 %+v", first)
 	}
 	sub, ok := sink.Resp["cline:b:s1.sub1:m2"]

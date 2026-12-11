@@ -75,3 +75,43 @@ func TestTightestQuotaPrefersFreshWindowsAndHonorsPinnedSource(t *testing.T) {
 		t.Fatalf("visibility changed a pinned source: %+v", bar)
 	}
 }
+
+func TestCustomMenuBarJoinsUpToThreeReadings(t *testing.T) {
+	st := settings.Default()
+	st.MenuBar = settings.MenuCustom
+	st.MenuItems = []settings.MenuItem{{Kind: settings.ItemLive},
+		{Kind: settings.ItemQuota, Source: usage.Codex, Window: "fiveHour"}, {Kind: settings.ItemCost}}
+	st = st.Normalize()
+	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.Local).UnixMilli()
+	var s engine.Snapshot
+	s.NowMs = now
+	s.Today.CostMicro = 18_700_000
+	s.Live = 86
+	s.Quotas = []usage.Quota{{Source: usage.Codex, ObservedMs: now - 60_000, Windows: []usage.QuotaWindow{
+		{Kind: "fiveHour", UsedPercent: 23, WindowMinutes: 300, ResetsAtMs: now + 3_600_000}}}}
+	if got := trayStatusOf(s, st, settings.LangZH).text(st); got != "86.0 tok/s · Codex 5h 剩 77% · $18.70" {
+		t.Fatalf("writing: %q", got)
+	}
+	s.Live = 0 // the live speed leaves when nothing writes
+	if got := trayStatusOf(s, st, settings.LangZH).text(st); got != "Codex 5h 剩 77% · $18.70" {
+		t.Fatalf("idle: %q", got)
+	}
+	// nothing to show: today's cost
+	st.MenuItems = []settings.MenuItem{{Kind: settings.ItemLive}, {Kind: settings.ItemCache}}
+	if got := trayStatusOf(s, st, settings.LangEN).text(st); got != "$18.70" {
+		t.Fatalf("empty: %q", got)
+	}
+	// past 40 characters the last reading is cut
+	long := joinItems([]settings.MenuItem{{Kind: "a"}, {Kind: "b"}}, map[string]string{"a": strings.Repeat("x", 30), "b": strings.Repeat("y", 20)}, "")
+	if r := []rune(long); len(r) != 40 || r[39] != '…' {
+		t.Fatalf("cut: %q", long)
+	}
+	// privacy: the icon alone, whatever was chosen
+	st.Privacy = true
+	if got := trayStatusOf(s, st, settings.LangEN).text(st); got != "" {
+		t.Fatalf("privacy: %q", got)
+	}
+	if got := trayStatusOf(s, st, settings.LangEN).Labels[settings.MenuCost]; strings.Contains(got, "18") {
+		t.Fatalf("privacy preview shows the cost: %q", got)
+	}
+}

@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样稿 · 规格① 额度与费用</title>
+<link rel="stylesheet" href="../../internal/gui/assets/app.css">
+<style>
+  /* 样稿页面框架，不进入产品 */
+  html, body { user-select: text; }
+  .board { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; align-items: flex-start; }
+  .board > h1 { flex-basis: 100%; margin: 0; font-size: 16px; }
+  .board > p.lead { flex-basis: 100%; margin: -10px 0 0; color: var(--fg-2); font-size: 12px; }
+  .frame { width: 400px; flex: none; }
+  .frame > .cap { font-size: 11px; color: var(--muted); margin: 0 0 6px; }
+  .frame > .cap b { color: var(--accent); font-weight: 650; }
+  .panel { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  .new { outline: 2px dashed var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .price-review.mock { position: static; display: flex; flex-direction: column; width: 100%; max-height: none; box-shadow: none; }
+  .theme-toggle { position: fixed; right: 16px; top: 12px; }
+
+  /* 新增元素的样式（实现时并入 app.css） */
+  .s-cache { font-size: 10px; padding: 0 6px; border-radius: 99px; background: var(--pill); color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .s-cache.soon { background: rgba(180,83,9,.12); color: var(--amber); }
+  .s-cache.gone { color: var(--muted); text-decoration: line-through; }
+  .past { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 4px; }
+  .past th { text-align: right; font-weight: 500; color: var(--muted); font-size: 11px; padding: 0 0 4px 8px; }
+  .past th:first-child, .past td:first-child { text-align: left; padding-left: 0; }
+  .past td { padding: 5px 0 5px 8px; border-top: .5px solid var(--line); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .past .peak { display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end; }
+  .past .peak .meter { width: 46px; margin: 0; }
+  .past tr.gap td { color: var(--muted); font-size: 11px; text-align: center; border-top: .5px dashed var(--line); padding: 3px 0; }
+  .past .hit { color: var(--red); font-size: 10px; margin-left: 4px; }
+  .span-list { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 0 14px; }
+  .span-row { display: grid; grid-template-columns: 1fr auto 1fr 64px 20px; gap: 6px; align-items: center; font-size: 12px; }
+  .span-row input { font: inherit; padding: 2px 4px; min-width: 0; }
+  .span-row .x { border: 0; background: none; color: var(--muted); cursor: pointer; }
+  .span-add { font-size: 11px; margin-left: 14px; }
+  .err { color: var(--red); font-size: 11px; margin: 2px 0 0 14px; }
+  .radio-col { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+  .radio-col label { display: flex; gap: 6px; align-items: baseline; }
+  .radio-col small { color: var(--muted); }
+  .rename { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 2px; font-size: 11px; visibility: hidden; }
+  tr:hover .rename, .rename.show { visibility: visible; }
+  .alias-input { font: inherit; font-size: 12px; padding: 1px 4px; width: 104px; }
+  .orig { color: var(--muted); font-size: 10px; margin-left: 4px; }
+  .recon td.neg { color: var(--green); }
+  .recon td.pos { color: var(--red); }
+  .recon tfoot td, .recon tfoot th { font-weight: 650; border-top: 1px solid var(--line); }
+  .drop { border: 1px dashed var(--line); border-radius: 8px; padding: 10px; text-align: center; color: var(--fg-2); font-size: 12px; }
+</style>
+</head>
+<body>
+<button class="btn theme-toggle" type="button" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">切换深/浅色</button>
+<div class="board">
+  <h1>规格① 额度与费用 · 界面样稿</h1>
+  <p class="lead">虚线框是新增部分。面板宽 400px，沿用现有 app.css；数据为示例。对应规格 docs/specs/2026-12-10-quota-cost.md。</p>
+
+  <!-- A 概览 · 缓存倒计时 -->
+  <div class="frame">
+    <p class="cap"><b>A · FR-2</b> 概览 › 活跃会话：缓存倒计时</p>
+    <div class="panel">
+      <div class="card">
+        <div class="row between"><h2>活跃会话</h2><button class="link" type="button">全部会话</button></div>
+        <ul class="sessions">
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name">code-speed · claude-opus-5-5</span><span class="phase generating">生成中</span><span class="s-rate">92 tok/s</span></span>
+            <span class="s-ctx"><span>上下文</span><span class="meter"><i style="width:41%;--c:#d97757"></i></span><span>82K / 200K · 41%</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name">wiki-cards · claude-sonnet-5-5</span><span class="phase">空闲</span><span class="s-cache new" title="最近一次请求 14:02:10 结束，5 分钟缓存">缓存 3:12</span><span class="s-rate">104 tok/s</span></span>
+            <span class="s-ctx"><span>上下文</span><span class="meter"><i style="width:22%;--c:#d97757"></i></span><span>44K / 200K · 22%</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name">magpie · claude-sonnet-5-5</span><span class="phase">空闲</span><span class="s-cache soon new">缓存 0:41</span><span class="s-rate">97 tok/s</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name">docs · claude-opus-5-5</span><span class="phase">空闲</span><span class="s-cache new" title="1 小时缓存">缓存 38 分</span><span class="s-rate">71 tok/s</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#d97757"></span><span class="s-name">harbor · claude-sonnet-5-5</span><span class="phase">空闲</span><span class="s-cache gone new">缓存已过期</span><span class="s-rate">88 tok/s</span></span></li>
+          <li><span class="s-head"><span class="dot" style="--c:#4f7cff"></span><span class="s-name">tokscale · gpt-6.2</span><span class="phase">空闲</span><span class="s-rate">143 tok/s</span></span></li>
+        </ul>
+        <p class="muted small" style="margin:6px 0 0">生成中不显示倒计时；Codex 等只有缓存读取的工具不显示。悬停显示档位和上次请求时间；剩 1 分钟内变成橙色。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- B 额度历史弹窗 · 过去的窗口 -->
+  <div class="frame">
+    <p class="cap"><b>B · FR-1</b> 额度历史弹窗：过去的 5 小时窗口</p>
+    <div class="price-review mock">
+      <header class="row between price-review-head"><h1>额度历史</h1><button class="btn" type="button">关闭</button></header>
+      <div class="price-review-body">
+        <div class="row between price-review-controls"><label>窗口</label><select><option>Claude Code · 5 小时</option></select></div>
+        <dl class="price-review-amounts quota-history-amounts">
+          <div><dt>已用</dt><dd>38%</dd></div><div><dt>重置</dt><dd>2 小时 14 分后</dd></div><div><dt>预测</dt><dd>能撑到重置</dd></div>
+        </dl>
+        <p class="price-review-note">（当前周期曲线，同现有）</p>
+        <section class="new" style="margin-top:12px">
+          <div class="row between"><h2 style="margin:0">过去的窗口</h2><span class="muted small">近 31 天 · 18 个</span></div>
+          <table class="past">
+            <thead><tr><th>时间</th><th>峰值</th><th>Token</th><th>费用</th></tr></thead>
+            <tbody>
+              <tr><td>今天 08:00–13:00</td><td><span class="peak"><span class="meter warn"><i style="width:86%"></i></span>86%</span></td><td>41.2M</td><td>$18.70</td></tr>
+              <tr class="gap"><td colspan="4">空闲 3 小时 30 分</td></tr>
+              <tr><td>昨天 16:30–21:30</td><td><span class="peak"><span class="meter bad"><i style="width:100%"></i></span>100%<span class="hit">触顶</span></span></td><td>≈52.8M</td><td>≈$23.10</td></tr>
+              <tr class="gap"><td colspan="4">无额度记录 2 小时（期间有 1.4M 用量）</td></tr>
+              <tr><td>昨天 09:10–14:10</td><td><span class="peak"><span class="meter"><i style="width:44%"></i></span>44%</span></td><td>≈19.0M</td><td>≈$8.02</td></tr>
+              <tr><td>12/8 13:00–18:00</td><td><span class="peak"><span class="meter"><i style="width:61%"></i></span>61%</span></td><td>27.5M</td><td>$11.40</td></tr>
+            </tbody>
+          </table>
+          <p class="price-review-note">「≈」表示窗口不在整点开始，首尾按整小时计入。从这个版本开始记录，更早的周期没有数据。</p>
+          <button class="link small" type="button">显示更多</button>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <!-- C 设置 · 提醒 + 价格 -->
+  <div class="frame">
+    <p class="cap"><b>C · FR-3 / FR-4 / FR-5 / FR-6</b> 设置：提醒、价格</p>
+    <div class="panel">
+      <div class="card form">
+        <h2>提醒</h2>
+        <label class="field"><span>额度用到（%）</span><input class="short" type="text" value="80, 95"></label>
+        <label class="field"><span>按当前速度会提前用完</span><input type="checkbox" class="switch" checked></label>
+        <div class="new form" style="gap:6px">
+          <label class="field"><span>周额度快重置但还剩很多</span><input type="checkbox" class="switch" checked></label>
+          <label class="field"><span class="muted small">24 小时内重置且剩余不少于（%）</span><input class="short" type="number" value="40"></label>
+        </div>
+        <label class="field"><span>费用达到预算</span><input type="checkbox" class="switch" checked></label>
+      </div>
+
+      <div class="card form">
+        <h2>价格</h2>
+        <div class="new">
+          <div class="field" style="align-items:flex-start"><span>费用口径</span>
+            <div class="radio-col">
+              <label><input type="radio" name="cm" checked>按 token 计算 <small>默认</small></label>
+              <label><input type="radio" name="cm">有记录就用工具记录的</label>
+              <label><input type="radio" name="cm">只用工具记录的</label>
+            </div>
+          </div>
+          <p class="muted small" style="margin:4px 0 0">Pi、Cline、OpenCode 等会在日志里记下费用。切换只影响显示；旧数据缺少记录时可在「重新计价」里补算。</p>
+        </div>
+
+        <details open>
+          <summary>倍率（某个 Agent 相对官方价的实际收费）</summary>
+          <div class="subs-form" style="margin-top:6px">
+            <label><span class="dot" style="--c:#4f7cff"></span><span>Codex</span><span class="muted">×</span><input type="number" value="0.3" style="width:64px"></label>
+            <div class="new">
+              <label><span class="dot" style="--c:#d97757"></span><span>Claude Code</span><span class="muted small">按时间段</span><button class="link small" type="button">收起</button></label>
+              <div class="span-list">
+                <div class="span-row"><input type="date" value="2026-12-01"><span class="muted">至</span><input type="date" placeholder="不限"><input type="number" value="0.5"><button class="x" type="button" aria-label="删除">✕</button></div>
+                <div class="span-row"><input type="date" value="2026-11-01"><span class="muted">至</span><input type="date" value="2026-12-01"><input type="number" value="0.7"><button class="x" type="button" aria-label="删除">✕</button></div>
+                <div class="span-row"><span class="muted small" style="grid-column:1/4">其他时间</span><input type="number" value="1"><span></span></div>
+              </div>
+              <button class="link span-add" type="button">＋ 加一个时间段</button>
+              <p class="err">示例错误：11/15–12/10 与 12/01 起重叠</p>
+            </div>
+            <label><span class="dot" style="--c:#8b5cf6"></span><span>Pi</span><span class="muted">×</span><input type="number" placeholder="1" style="width:64px"><button class="link small new" type="button">按时间段</button></label>
+          </div>
+          <p class="muted small">时间段按请求结束时间匹配；修改只影响新数据，旧数据用「重新计价」更新。</p>
+        </details>
+
+        <div class="new row between" style="margin-top:4px">
+          <span>官方账单对账</span><button class="btn" type="button">导入账单 CSV…</button>
+        </div>
+        <div class="row between foot"><span class="muted small">已保存</span><button class="btn" type="button">保存价格</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- D 统计 · 按项目 · 改名 -->
+  <div class="frame">
+    <p class="cap"><b>D · FR-7</b> 统计 › 按项目：改名</p>
+    <div class="panel">
+      <div class="card">
+        <div class="row between"><h2>拆分</h2><span class="muted small">缓存命中 91%</span></div>
+        <table class="rows">
+          <thead><tr><th>项目</th><th>请求</th><th>Token</th><th>费用</th></tr></thead>
+          <tbody>
+            <tr><td><span class="dot" style="--c:#d97757"></span>code-speed <button class="rename" type="button">改名</button></td><td>412</td><td>61.3M</td><td>$27.40</td></tr>
+            <tr class="new"><td><span class="dot" style="--c:#d97757"></span><input class="alias-input" value="code-speed（wt）"><span class="orig">code-speed-wt-3</span></td><td>96</td><td>12.8M</td><td>$5.61</td></tr>
+            <tr><td><span class="dot" style="--c:#4f7cff"></span><span title="原名：src">后端服务</span><span class="orig">src</span> <button class="rename show" type="button">改名</button></td><td>88</td><td>9.2M</td><td>$1.94</td></tr>
+            <tr><td><span class="dot" style="--c:#8b5cf6"></span>wiki-cards <button class="rename" type="button">改名</button></td><td>40</td><td>3.1M</td><td>$0.88</td></tr>
+          </tbody>
+        </table>
+        <p class="muted small" style="margin:6px 0 0">悬停一行出现「改名」；回车保存，清空恢复原名。改过的名字后面小字显示原名。会话页同样显示新名。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- E 对账弹窗 -->
+  <div class="frame">
+    <p class="cap"><b>E · FR-6</b> 账单对账弹窗</p>
+    <div class="price-review mock new">
+      <header class="row between price-review-head"><h1>账单对账 · Anthropic</h1><button class="btn" type="button">关闭</button></header>
+      <div class="price-review-body">
+        <p class="price-review-note">anthropic-usage-2026-11.csv · 2026-11-01 – 11-30 · 只对比使用 Anthropic 模型的请求</p>
+        <dl class="price-review-amounts">
+          <div><dt>账单</dt><dd>$412.30</dd></div><div><dt>code-speed 估算</dt><dd>$446.85</dd></div><div><dt>差额</dt><dd>−$34.55（−7.7%）</dd></div>
+        </dl>
+        <table class="rows recon">
+          <thead><tr><th>日期 · 模型</th><th>账单</th><th>估算</th><th>差额</th></tr></thead>
+          <tbody>
+            <tr><td>11/30 · claude-opus-5-5</td><td>$21.10</td><td>$22.94</td><td class="neg">−8.0%</td></tr>
+            <tr><td>11/30 · claude-sonnet-5-5</td><td>$6.42</td><td>$6.40</td><td>+0.3%</td></tr>
+            <tr><td>11/29 · claude-opus-5-5</td><td>$18.75</td><td>$20.31</td><td class="neg">−7.7%</td></tr>
+            <tr><td>11/29 · claude-haiku-5-5</td><td>$0.31</td><td>—</td><td class="pos">未匹配</td></tr>
+          </tbody>
+          <tfoot><tr><td>合计（60 行）</td><td>$412.30</td><td>$446.85</td><td class="neg">−7.7%</td></tr></tfoot>
+        </table>
+        <p class="price-review-note">「未匹配」：账单里有、但本机日志里没有对应请求（可能来自其他机器或 API 直接调用）。</p>
+      </div>
+      <footer class="row between price-review-foot" style="border-top:1px solid var(--line)">
+        <button class="link small" type="button">删除这份账单</button>
+        <button class="btn" type="button">换算成倍率 ×0.923（11/01–12/01）</button>
+      </footer>
+    </div>
+  </div>
+</div>
+</body>
+</html>

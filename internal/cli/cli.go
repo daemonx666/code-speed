@@ -4,6 +4,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/daemonx666/code-speed/internal/plugin"
 	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/service"
+	"github.com/daemonx666/code-speed/internal/settings"
 	"github.com/daemonx666/code-speed/internal/source"
 	"github.com/daemonx666/code-speed/internal/usage"
 )
@@ -26,11 +28,12 @@ import (
 const usageText = `code-speed: live token speed, usage, cost and quotas of your coding agents.
 
 Usage:
-  code-speed            open the menu bar app (the terminal build runs watch)
+  code-speed            open the menu bar app (the terminal build opens tui)
+  code-speed tui        pages in the terminal: overview, stats, speeds, quotas, sessions
   code-speed watch      one live line in the terminal, refreshed every second
   code-speed today      today's usage and cost by agent and model
   code-speed week       the last 7 days
-  code-speed stats [day|week|month|year|all] [agent|model|project]
+  code-speed stats [day|week|month|year|all] [agent|model|project|effort|mode]
                         usage of a period, by day or month and by one dimension
   code-speed quota      subscription limits, their pace and when they reset
   code-speed claude-quota on|off|status
@@ -50,6 +53,13 @@ Finished days are kept in the history file, so later starts read only what is ne
 `
 
 // Start reads the history and the logs, and returns when done.
+// TUI shows the terminal pages over the service start gives (package tui
+// sets it: it imports this one). ErrNoTerminal when stdout is no terminal.
+var TUI func(start func() *service.Service) error
+
+// ErrNoTerminal: the output is not a terminal pages can be drawn on.
+var ErrNoTerminal = errors.New("not a terminal: use `code-speed today` or `code-speed json` instead")
+
 func Start(version string) *service.Service {
 	s := service.New(version)
 	s.SeedNow()
@@ -77,11 +87,34 @@ func Run(args []string, version string, gui func() error) int {
 			}
 			return 0
 		}
+		if TUI != nil {
+			err := TUI(func() *service.Service { return Start(version) })
+			if errors.Is(err, ErrNoTerminal) {
+				return watch(out, version)
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "code-speed:", err)
+				return 1
+			}
+			return 0
+		}
 		return watch(out, version)
+	case "tui":
+		if TUI == nil {
+			fmt.Fprintln(os.Stderr, "code-speed: this build has no terminal pages")
+			return 1
+		}
+		if err := TUI(func() *service.Service { return Start(version) }); err != nil {
+			fmt.Fprintln(os.Stderr, "code-speed:", err)
+			return 1
+		}
 	case "watch":
 		return watch(out, version)
 	case "today":
-		printToday(out, Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli()))
+		eng := Start(version).Monitor().Engine
+		now := time.Now().UnixMilli()
+		printToday(out, eng.Snapshot(now))
+		printUsual(out, eng.Period(now, engine.PeriodDay))
 	case "week":
 		printWeek(out, Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli()))
 	case "plugins":
@@ -102,7 +135,8 @@ func Run(args []string, version string, gui func() error) int {
 		if len(args) > 2 {
 			dim = args[2]
 		}
-		printStats(out, Start(version).Monitor().Engine.Period(time.Now().UnixMilli(), period), dim)
+		svc := Start(version)
+		printStats(out, svc.Monitor().Engine.Period(time.Now().UnixMilli(), period), dim, svc.Settings())
 	case "quota":
 		printQuota(out, Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli()))
 	case "json":
@@ -237,7 +271,7 @@ func printQuota(out io.Writer, s engine.Snapshot) {
 	}
 }
 
-func printStats(out io.Writer, v engine.PeriodView, dim string) {
+func printStats(out io.Writer, v engine.PeriodView, dim string, st settings.Settings) {
 	fmt.Fprintf(out, "%s %s – %s: %s tokens · %s · %d requests · %d active days · avg %s\n", v.Period, v.From, v.To,
 		Tokens(v.Total()), USD(v.CostMicro), v.Requests, v.ActiveDays, Speed(v.AvgSpeed))
 	w := table(out)
@@ -255,6 +289,16 @@ func printStats(out io.Writer, v engine.PeriodView, dim string) {
 		rows, title = v.ByModel, "By model"
 	case "project":
 		rows, title = v.ByProject, "By project"
+		for i := range rows {
+			rows[i].Label = st.ProjectLabel(rows[i].Name)
+		}
+	case "effort":
+		rows, title = v.ByEffort, "By reasoning effort"
+	case "mode":
+		rows, title = v.ByMode, "By mode"
+		if v.ModeSince > v.From {
+			title += fmt.Sprintf(" (days before %s count as standard)", v.ModeSince)
+		}
 	}
 	if len(rows) > 0 {
 		if dim != "agent" {
@@ -264,6 +308,55 @@ func printStats(out io.Writer, v engine.PeriodView, dim string) {
 		}
 		printRows(out, title, rows)
 	}
+	if c := v.Concurrency; c.BusyMin > 0 {
+		fmt.Fprintf(out, "\nGenerating %s, %s of it in parallel · at most %d at once · %.1f on average\n",
+			minutes(c.BusyMin), minutes(c.ParallelMin), c.Max, c.Avg)
+		if c.Untimed > 0 {
+			fmt.Fprintf(out, "%d requests have no timing and aren't counted.\n", c.Untimed)
+		}
+	}
+}
+
+func minutes(m int64) string {
+	if m < 60 {
+		return fmt.Sprintf("%dm", m)
+	}
+	return fmt.Sprintf("%dh %02dm", m/60, m%60)
+}
+
+// Versus compares a median with its base: "12% faster", "28% slower" or
+// "as usual" within ±5 %; lower is better when lowerBetter (first-content
+// time). "" without a base.
+func Versus(now, base float64, lowerBetter bool) string {
+	if now <= 0 || base <= 0 {
+		return ""
+	}
+	d := now/base - 1
+	if lowerBetter { // time saved: 1.5 s against 2 s is 25 % faster
+		d = 1 - now/base
+	}
+	switch {
+	case d > 0.05:
+		return fmt.Sprintf("%.0f%% faster", d*100)
+	case d < -0.05:
+		return fmt.Sprintf("%.0f%% slower", -d*100)
+	}
+	return "as usual"
+}
+
+// printUsual compares today's busiest model with its 14 days before.
+func printUsual(out io.Writer, v engine.PeriodView) {
+	var top *engine.SpeedRow
+	for i, r := range v.Speeds {
+		if r.Base != nil && r.Base.P50 > 0 && r.P50 > 0 && (top == nil || r.Requests > top.Requests) {
+			top = &v.Speeds[i]
+		}
+	}
+	if top == nil {
+		return
+	}
+	fmt.Fprintf(out, "Vs usual: %s · %s %s (%s now, %s over the 14 days before)\n", top.Label, top.Model,
+		Versus(top.P50, top.Base.P50, false), Speed(top.P50), Speed(top.Base.P50))
 }
 
 // claudeQuota turns the Claude Code status-line bridge on or off from the

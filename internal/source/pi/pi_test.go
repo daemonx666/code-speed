@@ -23,6 +23,7 @@ type expResp struct {
 	CacheWrite1h int64   `json:"cacheWrite1hInput"`
 	Output       int64   `json:"output"`
 	Reasoning    int64   `json:"reasoning"`
+	Recorded     int64   `json:"recordedMicro"`
 	Model        *string `json:"model"`
 	Provider     *string `json:"provider"`
 	Final        bool    `json:"final"`
@@ -131,7 +132,8 @@ func TestFixtures(t *testing.T) {
 				want := usage.Response{Key: w.Key, Source: usage.Source(exp.Source), Agent: path, Project: exp.Project,
 					Model: str(w.Model), Provider: str(w.Provider), StartMs: val(w.StartMs), EndMs: w.EndMs,
 					Tokens: usage.Tokens{Input: w.Input, CachedInput: w.CachedInput, CacheWrite: w.CacheWrite,
-						CacheWrite1h: w.CacheWrite1h, Output: w.Output, Reasoning: w.Reasoning}, Final: w.Final}
+						CacheWrite1h: w.CacheWrite1h, Output: w.Output, Reasoning: w.Reasoning}, Final: w.Final,
+					RecordedMicro: w.Recorded}
 				if g != want {
 					t.Errorf("response %d:\n got %+v\nwant %+v", i, g, want)
 				}

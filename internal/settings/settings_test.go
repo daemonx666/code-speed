@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/daemonx666/code-speed/internal/usage"
@@ -55,5 +56,56 @@ func TestNormalizePaths(t *testing.T) {
 	}
 	if len(s.Order) != 2 {
 		t.Fatalf("order %q", s.Order)
+	}
+}
+
+func TestProjectAliasesAreTrimmedAndBounded(t *testing.T) {
+	s := Default()
+	s.ProjectAliases = map[string]string{"code-speed-wt-3": "  code-speed  ", "same": "same", "empty": " ", "": "x",
+		strings.Repeat("a", 200): "long"}
+	n := s.Normalize()
+	if len(n.ProjectAliases) != 1 || n.ProjectAliases["code-speed-wt-3"] != "code-speed" {
+		t.Fatalf("aliases = %v", n.ProjectAliases)
+	}
+	if n.ProjectLabel("code-speed-wt-3") != "code-speed" || n.ProjectLabel("other") != "other" {
+		t.Fatal("ProjectLabel")
+	}
+}
+
+func TestCountFollowsTheNumbersSetting(t *testing.T) {
+	s := Default()
+	if s.Count(1_234_000) != "1.23M" || s.Count(950) != "950" {
+		t.Errorf("metric %s %s", s.Count(1_234_000), s.Count(950))
+	}
+	s.Numbers = NumbersCJK
+	if s.Count(1_234_000) != "123万" || s.Count(456_000_000) != "4.56亿" {
+		t.Errorf("cjk %s %s", s.Count(1_234_000), s.Count(456_000_000))
+	}
+}
+
+func TestPrivacyShortcutMayNotBeThePanels(t *testing.T) {
+	s := Default()
+	s.Shortcut, s.PrivacyShortcut = "CmdOrCtrl+Shift+K", "cmdorctrl+shift+k"
+	if s.Check() != ErrShortcutTaken {
+		t.Fatal("the same shortcut twice was allowed")
+	}
+	s.PrivacyShortcut = "CmdOrCtrl+Shift+H"
+	if s.Check() != nil {
+		t.Fatal("a different shortcut was refused")
+	}
+}
+
+func TestCustomMenuItemsAreCleaned(t *testing.T) {
+	s := Default()
+	s.MenuBar = MenuCustom
+	s.MenuItems = []MenuItem{{Kind: ItemLive}, {Kind: ItemLive}, {Kind: "nope"}, {Kind: ItemQuota},
+		{Kind: ItemQuota, Source: "codex", Window: "fiveHour"}, {Kind: ItemCost}, {Kind: ItemAvg}}
+	s = s.Normalize()
+	if len(s.MenuItems) != 3 || s.MenuItems[1].Source != "codex" || s.MenuItems[2].Kind != ItemCost {
+		t.Fatalf("items %+v", s.MenuItems)
+	}
+	s.MenuItems = nil
+	if s.Normalize().MenuBar != MenuSpeed {
+		t.Fatal("a custom bar with nothing in it stayed custom")
 	}
 }

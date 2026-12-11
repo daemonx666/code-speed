@@ -27,11 +27,14 @@ import (
 // with optional tiers, fast and periods) and win over it. A multiplier
 // scales a response's cost: its source's, else its provider's.
 type Custom struct {
+	// CostMode is which cost a response counts: CostCalculate (the
+	// default, "" too), CostAuto or CostRecorded
+	CostMode    string     `json:"costMode,omitempty"`
 	Models      []rawModel `json:"models"`
 	Bindings    []Binding  `json:"bindings,omitempty"`
 	Multipliers struct {
-		Sources   map[usage.Source]float64 `json:"sources"`
-		Providers map[string]float64       `json:"providers"`
+		Sources   map[usage.Source]Multiplier `json:"sources"`
+		Providers map[string]Multiplier       `json:"providers"`
 	} `json:"multipliers"`
 }
 
@@ -54,19 +57,35 @@ func LoadCustom(path string) (*Custom, error) {
 		}
 	}
 	for k, v := range c.Multipliers.Sources {
-		if !(v >= 0 && v <= 100) {
-			return nil, fmt.Errorf("%s: multiplier for %s must be 0…100", path, k)
+		if _, err := v.check(); err != nil {
+			return nil, fmt.Errorf("%s: multiplier for %s: %v", path, k, err)
 		}
 	}
 	for k, v := range c.Multipliers.Providers {
-		if !(v >= 0 && v <= 100) {
-			return nil, fmt.Errorf("%s: multiplier for %s must be 0…100", path, k)
+		if _, err := v.check(); err != nil {
+			return nil, fmt.Errorf("%s: multiplier for %s: %v", path, k, err)
 		}
 	}
 	return &c, nil
 }
 
 // Models is how many models the file prices.
+// MultiplierCount is how many agents and providers have a multiplier.
+func (c *Custom) MultiplierCount() int {
+	if c == nil {
+		return 0
+	}
+	return len(c.Multipliers.Sources) + len(c.Multipliers.Providers)
+}
+
+// Mode is the cost mode the file sets, "" for the default.
+func (c *Custom) Mode() string {
+	if c == nil {
+		return ""
+	}
+	return c.CostMode
+}
+
 func (c *Custom) Count() int {
 	if c == nil {
 		return 0
@@ -105,21 +124,38 @@ func (t *Table) With(c *Custom) (*Table, error) {
 		}
 		n.bindings[key] = target
 	}
-	n.sourceMult = map[usage.Source]float64{}
-	maps.Copy(n.sourceMult, c.Multipliers.Sources)
-	n.providerMult = map[string]float64{}
+	switch c.CostMode {
+	case "", CostCalculate, CostAuto, CostRecorded:
+		n.costMode = c.CostMode
+	default:
+		return nil, fmt.Errorf("costMode %q: one of calculate, auto, recorded", c.CostMode)
+	}
+	n.sourceMult = map[usage.Source]Multiplier{}
+	for k, v := range c.Multipliers.Sources {
+		m, err := v.check()
+		if err != nil {
+			return nil, fmt.Errorf("multiplier for %s: %v", k, err)
+		}
+		n.sourceMult[k] = m
+	}
+	n.providerMult = map[string]Multiplier{}
 	for k, v := range c.Multipliers.Providers {
-		n.providerMult[strings.ToLower(k)] = v
+		m, err := v.check()
+		if err != nil {
+			return nil, fmt.Errorf("multiplier for %s: %v", k, err)
+		}
+		n.providerMult[strings.ToLower(k)] = m
 	}
 	return &n, nil
 }
 
-// multiplier is what a response's cost is scaled by.
+// multiplier is what a response's cost is scaled by: its agent's factor
+// for when it ended, else its provider's.
 func (t *Table) multiplier(r usage.Response) (float64, bool) {
-	if v, ok := t.sourceMult[r.Source]; ok {
+	if v, ok := t.sourceMult[r.Source].at(r.EndMs); ok {
 		return v, true
 	}
-	if v, ok := t.providerMult[strings.ToLower(r.Provider)]; ok {
+	if v, ok := t.providerMult[strings.ToLower(r.Provider)].at(r.EndMs); ok {
 		return v, true
 	}
 	return 1, false

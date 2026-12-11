@@ -22,7 +22,8 @@
     "model": "claude-sonnet-4-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 39486
    },
    {
     "key": "omp:1e9a0006:1792493170205",
@@ -38,7 +39,8 @@
     "model": "claude-sonnet-4-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4839
    }
   ]
  },
@@ -65,7 +67,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 77040
    },
    {
     "key": "omp:c0e70005:1792493288436",
@@ -81,7 +84,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 8580
    }
   ]
  },
@@ -108,7 +112,8 @@
     "model": "claude-haiku-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 10059
    },
    {
     "key": "omp:9e570005:1792493428004",
@@ -124,7 +129,8 @@
     "model": "claude-haiku-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1206
    }
   ]
  },
@@ -151,7 +157,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 28368
    },
    {
     "key": "omp:5ca10006:1792493420305",
@@ -167,7 +174,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4137
    },
    {
     "key": "omp:5ca10008:1792493423205",
@@ -183,7 +191,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 3474
    },
    {
     "key": "omp:5ca1000a:1792493441004",
@@ -199,7 +208,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 2946
    }
   ]
  },
@@ -226,7 +236,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 73809
    },
    {
     "key": "omp:c0de0005:1792493411300",
@@ -242,7 +253,8 @@
     "model": "claude-haiku-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 3300
    },
    {
     "key": "omp:c0de0009:1792493412405",
@@ -258,7 +270,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 11565
    },
    {
     "key": "omp:c0de000c:1792493444004",
@@ -274,7 +287,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 6942
    },
    {
     "key": "omp:c0de000d:1792493446530",
@@ -290,7 +304,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 7896
    },
    {
     "key": "omp:c0de0012:1792493520006",
@@ -306,7 +321,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 5829
    },
    {
     "key": "omp:c0de0015:1792493540005",
@@ -322,7 +338,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 6147
    },
    {
     "key": "omp:c0de0017:1792493580006",
@@ -338,7 +355,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 7938
    },
    {
     "key": "omp:c0de001c:1792493890006",
@@ -354,7 +372,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 74409
    },
    {
     "key": "omp:c0de001e:1792493896004",
@@ -370,7 +389,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 12801
    }
   ]
  },
@@ -417,7 +437,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 11859
    }
   ]
  },
@@ -444,7 +465,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4506
    }
   ]
  },
@@ -471,7 +493,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 88212
    },
    {
     "key": "omp:1a900003:1792495235400",
@@ -487,7 +510,8 @@
     "model": "gpt-5.5-mini",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4560
    }
   ]
  },
@@ -514,7 +538,8 @@
     "model": "duo-chat-sonnet-5-5",
     "provider": "gitlab-duo",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4950
    },
    {
     "key": "omp:0b170005:1792540799905",
@@ -530,7 +555,8 @@
     "model": "duo-chat-sonnet-5-5",
     "provider": "gitlab-duo",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 4200
    },
    {
     "key": "omp:0b170008:1792540810100",
@@ -546,7 +572,8 @@
     "model": "gpt-5.5-mini",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1380
    },
    {
     "key": "omp:0b170009:1792540810205",
@@ -562,7 +589,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 7710
    }
   ]
  },
@@ -599,7 +627,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1050
    },
    {
     "key": "omp:b4a70006:1792495804005",
@@ -615,7 +644,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1230
    },
    {
     "key": "omp:b4a70008:1792495807005",
@@ -631,7 +661,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1410
    },
    {
     "key": "omp:b4a7000b:1792495810005",
@@ -647,7 +678,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1590
    },
    {
     "key": "omp:b4a7000d:1792495860500",
@@ -663,7 +695,8 @@
     "model": "gpt-5.5-mini",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 195
    },
    {
     "key": "omp:b4a7000e:1792495860505",
@@ -679,7 +712,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 1770
    }
   ]
  },
@@ -706,7 +740,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:a1f00006:1792497612400",
@@ -722,7 +757,8 @@
     "model": null,
     "provider": null,
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:a1f00007:1792497612405",
@@ -738,7 +774,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:a1f00008:1792497620000",
@@ -754,7 +791,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:a1f0000a:1792497660000",
@@ -770,7 +808,8 @@
     "model": null,
     "provider": null,
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:a1f0000d:1792497720006",
@@ -786,7 +825,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    }
   ]
  },
@@ -813,7 +853,8 @@
     "model": "claude-sonnet-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    }
   ]
  },
@@ -840,7 +881,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    },
    {
     "key": "pi:c3d20005:1792498208436",
@@ -856,7 +898,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    }
   ]
  },
@@ -883,7 +926,8 @@
     "model": "claude-opus-5-5",
     "provider": "anthropic",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    }
   ]
  },
@@ -910,7 +954,8 @@
     "model": "gpt-5.5",
     "provider": "openai",
     "fast": false,
-    "final": true
+    "final": true,
+    "recordedMicro": 0
    }
   ]
  },

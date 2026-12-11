@@ -51,7 +51,8 @@ func (p *ArchiveRestorePlan) Entries() []ArchiveRestoreEntry { return slices.Clo
 func archiveRowOK(a *Agg) bool {
 	return a.Requests >= 0 && a.CostMicro >= 0 && a.Unpriced >= 0 && a.Unpriced <= a.Requests &&
 		a.Input >= 0 && a.Output >= 0 && a.CachedInput >= 0 && a.CacheWrite >= 0 &&
-		a.CacheWrite1h >= 0 && a.Reasoning >= 0 && a.MeasuredMs >= 0 && a.MeasuredOut >= 0
+		a.CacheWrite1h >= 0 && a.Reasoning >= 0 && a.MeasuredMs >= 0 && a.MeasuredOut >= 0 &&
+		a.Recorded >= 0 && a.Recorded <= a.Requests
 }
 
 func archiveSplitOK[K comparable](all map[usage.Source]*Agg, rows map[K]*Agg, sourceOf func(K) usage.Source) bool {
@@ -207,6 +208,7 @@ func copyArchiveDay(date string, current *day) *day {
 	d := *current
 	d.bySource, d.byProject, d.byModel = maps.Clone(d.bySource), maps.Clone(d.byProject), maps.Clone(d.byModel)
 	d.byEffort, d.dists, d.hours = maps.Clone(d.byEffort), maps.Clone(d.dists), maps.Clone(d.hours)
+	d.fast, d.busy, d.untimed = maps.Clone(d.fast), maps.Clone(d.busy), maps.Clone(d.untimed)
 	return &d
 }
 
@@ -236,4 +238,16 @@ func (d *day) addArchiveSource(incoming *day, src usage.Source) {
 	if h := incoming.hours[src]; h != nil {
 		d.hours[src] = h
 	}
+	for k, a := range incoming.fast {
+		if k.Source == src {
+			d.fast[k] = a
+		}
+	}
+	if m := incoming.busy[src]; m != nil {
+		d.busy[src] = m
+	}
+	if n := incoming.untimed[src]; n != 0 {
+		d.untimed[src] = n
+	}
+	d.modeTracked = d.modeTracked && incoming.modeTracked
 }

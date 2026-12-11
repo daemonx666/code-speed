@@ -64,7 +64,7 @@ func TestSpeedPercentilesRankModels(t *testing.T) {
 	if err := json.Unmarshal(b, &d); err != nil {
 		t.Fatal(err)
 	}
-	k := modelKey{"codex", "gpt-6.1-terra"}
+	k := distKey{"codex", "gpt-6.1-terra", false}
 	if n, _ := quantiles(d.dists[k].Speed, 1, 0.5); n != 10 {
 		t.Fatalf("round trip: %s", b)
 	}

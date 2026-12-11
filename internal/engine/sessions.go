@@ -36,9 +36,13 @@ type Request struct {
 	TTFTMs    int64   `json:"ttftMs,omitempty"` // to the first content, where the log says
 	CostMicro int64   `json:"costMicro"`
 	Priced    bool    `json:"priced"`
-	Fast      bool    `json:"fast,omitempty"`
-	Effort    string  `json:"effort,omitempty"`
-	Final     bool    `json:"final"`
+	// the token-priced cost and the one the tool logged, when it logged
+	// one (CostMicro is whichever the cost mode counts)
+	CalculatedMicro int64  `json:"calculatedMicro,omitempty"`
+	RecordedMicro   int64  `json:"recordedMicro,omitempty"`
+	Fast            bool   `json:"fast,omitempty"`
+	Effort          string `json:"effort,omitempty"`
+	Final           bool   `json:"final"`
 }
 
 // RequestOf turns a response into a request row, priced with table.
@@ -52,6 +56,12 @@ func RequestOf(r usage.Response, table *pricing.Table) Request {
 	}
 	c := table.ResponseCost(r)
 	q.CostMicro, q.Priced = c.Micro, c.Known
+	if r.RecordedMicro > 0 {
+		q.RecordedMicro = r.RecordedMicro
+		if calc := table.CalculatedCost(r); calc.Known {
+			q.CalculatedMicro = calc.Micro
+		}
+	}
 	return q
 }
 

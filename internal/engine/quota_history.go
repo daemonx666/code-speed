@@ -42,6 +42,54 @@ type QuotaSeries struct {
 	WindowMinutes int64         `json:"windowMinutes"`
 	ResetsAtMs    int64         `json:"resetsAtMs"`
 	Samples       []QuotaSample `json:"samples"`
+	// Past are the finished cycles, oldest first, kept quotaPastMaxAge
+	Past []QuotaPastWindow `json:"past,omitempty"`
+}
+
+// QuotaPastWindow is one finished cycle of a window: kept as a summary
+// when the next cycle starts, its use filled in from the hourly history
+// when shown.
+type QuotaPastWindow struct {
+	StartMs     int64   `json:"startMs"`
+	EndMs       int64   `json:"endMs"`
+	PeakPercent float64 `json:"peakPercent"`
+	Samples     int     `json:"samples"`
+	// EarlyReset: the next cycle began before this one's reset time (the
+	// provider reset the limit early), so EndMs is when it was first seen
+	EarlyReset bool `json:"earlyReset,omitzero"`
+	// filled in by QuotaHistory, not kept
+	Tokens    int64 `json:"tokens,omitzero"`
+	CostMicro int64 `json:"costMicro,omitzero"`
+	// Approx: the cycle doesn't start or end on the hour, so its use counts
+	// its first and last hour whole
+	Approx bool `json:"approx,omitzero"`
+	// GapMs is the time from the previous cycle's end to this one's start
+	// (0 for the first), GapTokens the use in that gap: none means idle,
+	// some means no quota reading covered it
+	GapMs     int64 `json:"gapMs,omitzero"`
+	GapTokens int64 `json:"gapTokens,omitzero"`
+}
+
+// quotaPastMaxAge is how long finished cycles are kept, as the samples.
+const quotaPastMaxAge = quotaMaxMinutes * 60_000
+
+// close turns the current cycle into a past one and drops past cycles
+// older than quotaPastMaxAge before nowMs, the time the next cycle was
+// first seen (or now). A cycle the next one cut short ends there.
+func (s *QuotaSeries) close(nowMs int64) {
+	if len(s.Samples) > 0 && s.ResetsAtMs > 0 {
+		w := QuotaPastWindow{StartMs: s.ResetsAtMs - s.WindowMinutes*60_000, EndMs: s.ResetsAtMs, Samples: len(s.Samples)}
+		if last := s.Samples[len(s.Samples)-1].AtMs; nowMs < w.EndMs && nowMs > last {
+			w.EndMs, w.EarlyReset = nowMs, true
+		}
+		for _, x := range s.Samples {
+			w.PeakPercent = max(w.PeakPercent, x.UsedPercent)
+		}
+		if n := len(s.Past); n == 0 || s.Past[n-1].EndMs < w.EndMs {
+			s.Past = append(s.Past, w)
+		}
+	}
+	s.Past = slices.DeleteFunc(s.Past, func(w QuotaPastWindow) bool { return w.EndMs < nowMs-quotaPastMaxAge })
 }
 
 type QuotaHistoryView struct {
@@ -98,11 +146,12 @@ func (h *quotaHistory) record(q usage.Quota) {
 			case !sameWindow && (q.ObservedMs <= last || delta <= 0):
 				continue // replay must not replace a newer cycle
 			case !sameWindow:
-				series = QuotaSeries{}
+				series.close(q.ObservedMs)
+				series = QuotaSeries{Past: series.Past}
 			}
 		}
 		if len(series.Samples) == 0 {
-			series = QuotaSeries{Source: q.Source, Kind: w.Kind, WindowMinutes: w.WindowMinutes}
+			series = QuotaSeries{Source: q.Source, Kind: w.Kind, WindowMinutes: w.WindowMinutes, Past: series.Past}
 		}
 		samples := series.Samples
 		bucket := q.ObservedMs / quotaBucketMs
@@ -169,7 +218,11 @@ func (e *Engine) QuotaHistory(nowMs int64) []QuotaHistoryView {
 		view.Samples = nil
 		if series.ResetsAtMs > nowMs {
 			view.Samples = slices.Clone(series.Samples[:end])
+		} else {
+			// the last cycle has ended but no reading of the next came yet
+			series.close(nowMs)
 		}
+		view.Past = e.pastWindows(series.Source, series.Past)
 		if !view.Stale {
 			// Use the same newest quota and time basis as Snapshot.
 			window := usage.QuotaWindow{Kind: series.Kind, WindowMinutes: series.WindowMinutes,
@@ -208,6 +261,23 @@ func (e *Engine) LoadQuotaHistory(path string) error {
 			window.UsedPercent = sample.UsedPercent
 			e.quotaHistory.record(usage.Quota{Source: s.Source, ObservedMs: sample.AtMs, Windows: []usage.QuotaWindow{window}})
 		}
+		if key, ok := quotaHistoryKey(s.Source, window); ok && len(s.Past) > 0 {
+			loaded := e.quotaHistory.series[key]
+			if loaded.Source == "" {
+				loaded = QuotaSeries{Source: s.Source, Kind: s.Kind, WindowMinutes: s.WindowMinutes}
+			}
+			loaded.Past = make([]QuotaPastWindow, 0, len(s.Past))
+			for _, p := range s.Past {
+				if p.EndMs > p.StartMs {
+					loaded.Past = append(loaded.Past, QuotaPastWindow{StartMs: p.StartMs, EndMs: p.EndMs,
+						PeakPercent: p.PeakPercent, Samples: p.Samples, EarlyReset: p.EarlyReset})
+				}
+			}
+			if e.quotaHistory.series == nil {
+				e.quotaHistory.series = make(map[quotaSeriesKey]QuotaSeries)
+			}
+			e.quotaHistory.series[key] = loaded
+		}
 	}
 	e.quotaHistory.saved = e.quotaHistory.version
 	return nil
@@ -235,4 +305,49 @@ func (e *Engine) SaveQuotaHistory(path string) error {
 	e.quotaHistory.saved = version
 	e.mu.Unlock()
 	return nil
+}
+
+// pastWindows fills finished cycles with the source's use from the hourly
+// history, and the gap before each. With e.mu held.
+func (e *Engine) pastWindows(src usage.Source, past []QuotaPastWindow) []QuotaPastWindow {
+	if len(past) == 0 {
+		return nil
+	}
+	out := slices.Clone(past)
+	for i := range out {
+		w := &out[i]
+		// a cycle the next one began inside of was reset early: it ended
+		// where the next began (cycles kept before EarlyReset existed too)
+		if i+1 < len(out) && out[i+1].StartMs < w.EndMs && out[i+1].StartMs > w.StartMs {
+			w.EndMs, w.EarlyReset = out[i+1].StartMs, true
+		}
+		w.Tokens, w.CostMicro, w.Approx = e.hourUse(src, w.StartMs, w.EndMs)
+		if i > 0 {
+			if prev := out[i-1].EndMs; w.StartMs > prev {
+				w.GapMs = w.StartMs - prev
+				w.GapTokens, _, _ = e.hourUse(src, prev, w.StartMs)
+			}
+		}
+	}
+	return out
+}
+
+// hourUse sums a source's hourly history over [from, to): every hour that
+// starts in the span, and the partial hour it starts in. approx says the
+// span's ends don't fall on the hour. With e.mu held.
+func (e *Engine) hourUse(src usage.Source, from, to int64) (tokens, cost int64, approx bool) {
+	start := time.UnixMilli(from).In(e.loc).Truncate(time.Hour)
+	approx = start.UnixMilli() != from || time.UnixMilli(to).In(e.loc).Truncate(time.Hour).UnixMilli() != to
+	for t := start; t.UnixMilli() < to; t = t.Add(time.Hour) {
+		d := e.days[t.Format("2006-01-02")]
+		if d == nil {
+			continue
+		}
+		if hs := d.hours[src]; hs != nil {
+			h := hs[t.Hour()]
+			tokens += h.Tokens
+			cost += h.CostMicro
+		}
+	}
+	return tokens, cost, approx
 }

@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -72,6 +75,53 @@ func (s *Service) Export(period, format string) (string, error) {
 	s.lastExport = path
 	s.mu.Unlock()
 	return path, nil
+}
+
+// ErrShareName: a picture's name is not one code-speed gives.
+var ErrShareName = errors.New("not a name code-speed saves pictures under")
+
+// shareName: "code-speed-2026", "code-speed-card", "code-speed-activity-2026-12-11".
+var shareName = regexp.MustCompile(`^code-speed-(\d{4}|card|activity-\d{4}-\d{2}-\d{2})$`)
+
+// SaveShare writes a picture to the Downloads folder (else code-speed's
+// own) as name.kind, never over a file: name-2, name-3… when it exists.
+func (s *Service) SaveShare(name, kind string, data []byte) (string, error) {
+	if !shareName.MatchString(name) || (kind != "png" && kind != "svg") {
+		return "", ErrShareName
+	}
+	path, err := saveNew(downloads(), name, kind, data)
+	if err == nil {
+		s.mu.Lock()
+		s.lastExport = path
+		s.mu.Unlock()
+	}
+	return path, err
+}
+
+// saveNew writes data to dir/name.ext, or name-2.ext, name-3.ext… the
+// first that does not exist.
+func saveNew(dir, name, ext string, data []byte) (string, error) {
+	for i := 1; i < 1000; i++ {
+		base := name
+		if i > 1 {
+			base = fmt.Sprintf("%s-%d", name, i)
+		}
+		path := filepath.Join(dir, base+"."+ext)
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			os.Remove(path)
+			return "", err
+		}
+		return path, f.Close()
+	}
+	return "", fs.ErrExist
 }
 
 func downloads() string {

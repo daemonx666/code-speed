@@ -33,6 +33,22 @@ const (
 	MenuSmart     = "smart"      // live speed and cost, or labelled daily cost
 	MenuQuota     = "quota"      // the tightest quota or the chosen tool
 	MenuCompact   = "compact"    // one metric at a time
+	MenuCustom    = "custom"     // up to 3 readings of MenuItems
+
+	// the readings a custom menu bar can combine
+	ItemLive     = "live"     // live tok/s, left out while nothing writes
+	ItemCost     = "cost"     // today's cost
+	ItemTokens   = "tokens"   // today's tokens
+	ItemAvg      = "avg"      // today's average speed
+	ItemQuota    = "quota"    // one agent's quota window (Source, Window)
+	ItemTightest = "tightest" // the tightest quota
+	ItemCache    = "cache"    // the soonest prompt-cache expiry
+	ItemUsual    = "usual"    // the busiest model against its usual speed
+
+	MaxMenuItems = 3
+
+	OrbBall = "orb"  // the round speed window
+	OrbDock = "dock" // a strip on a screen edge
 
 	NumbersMetric = "metric" // 12.3K, 4.56M, 1.2B
 	NumbersCJK    = "cjk"    // 1.23万, 4.56亿
@@ -47,8 +63,19 @@ type Settings struct {
 	Language        string       `json:"language"`
 	MenuBar         string       `json:"menuBar"`
 	MenuQuotaSource usage.Source `json:"menuQuotaSource,omitempty"`
-	Theme           string       `json:"theme"`
-	Numbers         string       `json:"numbers"`
+	// MenuItems are the readings of the custom menu bar, in order
+	MenuItems []MenuItem `json:"menuItems,omitempty"`
+	// Privacy hides money, project names, session titles and paths in the
+	// panel, the orb and notifications, and leaves the menu bar an icon.
+	Privacy bool `json:"privacy,omitempty"`
+	// PrivacyShortcut turns Privacy on and off from anywhere; "" none.
+	PrivacyShortcut string `json:"privacyShortcut,omitempty"`
+	// SpeedTitles names the live speed's tier next to it (engine.Title).
+	SpeedTitles bool `json:"speedTitles,omitempty"`
+	// Card is the last GitHub profile card made (share.Card).
+	Card    Card   `json:"card,omitzero"`
+	Theme   string `json:"theme"`
+	Numbers string `json:"numbers"`
 	// Sources turns agents on or off; an agent not listed keeps its
 	// default: local ones on, online ones off.
 	Sources map[usage.Source]bool `json:"sources,omitempty"`
@@ -105,6 +132,22 @@ type Settings struct {
 	// AutoUpdate installs a newer release as soon as the update check
 	// finds one, and restarts.
 	AutoUpdate bool `json:"autoUpdate,omitempty"`
+	// ProjectAliases shows a project (its folder's name, as the logs give
+	// it) under another name. Display only: the numbers stay per folder.
+	ProjectAliases map[string]string `json:"projectAliases,omitempty"`
+}
+
+const (
+	maxProjectAliases = 500
+	maxProjectName    = 128
+)
+
+// ProjectLabel is the name a project is shown under.
+func (s Settings) ProjectLabel(name string) string {
+	if a := s.ProjectAliases[name]; a != "" {
+		return a
+	}
+	return name
 }
 
 // DefaultArchiveTime is the local time for the daily usage checkpoint.
@@ -122,6 +165,81 @@ type Orb struct {
 	X      int  `json:"x,omitempty"`
 	Y      int  `json:"y,omitempty"`
 	Placed bool `json:"placed,omitempty"`
+	// Style is OrbBall (the default) or OrbDock; a dock keeps to Edge
+	// ("left" or "right") of the display Display (its id), DockY per mille
+	// of the way down, so it keeps its place when the display changes size.
+	Style   string `json:"style,omitempty"`
+	Edge    string `json:"edge,omitempty"`
+	Display string `json:"display,omitempty"`
+	DockY   int    `json:"dockY,omitempty"`
+}
+
+// Card is a GitHub profile card's choices: its items (share.CardItems),
+// its theme ("light", "dark" or "auto") and whether amounts may show.
+type Card struct {
+	Items []string `json:"items,omitempty"`
+	Theme string   `json:"theme,omitempty"`
+	Cost  bool     `json:"cost,omitempty"`
+}
+
+// Count formats a count as the user chose: 12.3K, 4.56M, 1.2B or
+// 1.23万, 4.56亿.
+func (s Settings) Count(n int64) string {
+	f := float64(n)
+	short := func(v float64) string {
+		switch {
+		case v >= 100:
+			return fmt.Sprintf("%.0f", v)
+		case v >= 10:
+			return fmt.Sprintf("%.1f", v)
+		}
+		return fmt.Sprintf("%.2f", v)
+	}
+	if s.Numbers == NumbersCJK {
+		switch {
+		case math.Abs(f) >= 1e8:
+			return short(f/1e8) + "亿"
+		case math.Abs(f) >= 1e4:
+			return short(f/1e4) + "万"
+		}
+		return fmt.Sprint(n)
+	}
+	switch {
+	case math.Abs(f) >= 1e9:
+		return short(f/1e9) + "B"
+	case math.Abs(f) >= 1e6:
+		return short(f/1e6) + "M"
+	case math.Abs(f) >= 1e3:
+		return short(f/1e3) + "K"
+	}
+	return fmt.Sprint(n)
+}
+
+// MenuItem is one reading of a custom menu bar.
+type MenuItem struct {
+	Kind   string       `json:"kind"`
+	Source usage.Source `json:"source,omitempty"` // ItemQuota's agent
+	Window string       `json:"window,omitempty"` // ItemQuota's window kind ("fiveHour")
+}
+
+// ErrShortcutTaken: the privacy shortcut is the panel's own.
+var ErrShortcutTaken = errors.New("the privacy shortcut is the one that opens the panel")
+
+// Check finds what Normalize would not quietly fix.
+func (s Settings) Check() error {
+	if s.PrivacyShortcut != "" && strings.EqualFold(s.PrivacyShortcut, s.Shortcut) {
+		return ErrShortcutTaken
+	}
+	return nil
+}
+
+// Masked is how a hidden amount shows: "$•••".
+func (c Currency) Masked() string {
+	sym, ok := Currencies[c.Code]
+	if !ok {
+		sym = "$"
+	}
+	return sym + "•••"
 }
 
 const maxPaths = 16
@@ -178,6 +296,13 @@ type Alerts struct {
 	Budget bool `json:"budget"`
 	// Peak: a new speed record for the day (at most every 30 minutes)
 	Peak bool `json:"peak"`
+	// Expiring is opt-in: a window of a day or longer resets within 24
+	// hours with at least ExpiringPercent of it left unused
+	Expiring        bool    `json:"expiring,omitzero"`
+	ExpiringPercent float64 `json:"expiringPercent,omitzero"`
+	// Slow is opt-in: a model's last hour is clearly slower than its 14
+	// days before (engine.SlowModels)
+	Slow bool `json:"slow,omitzero"`
 }
 
 // Budget is what the user means to spend, in USD at API price; 0: none.
@@ -199,7 +324,7 @@ var Currencies = map[string]string{"USD": "$", "CNY": "¥", "EUR": "€", "GBP":
 // Default is a fresh install's settings.
 func Default() Settings {
 	return Settings{Language: LangAuto, MenuBar: MenuSpeed, Theme: ThemeAuto, Numbers: NumbersMetric,
-		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true, CostJumpPercent: 50, CostJumpUSD: 5},
+		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true, CostJumpPercent: 50, CostJumpUSD: 5, ExpiringPercent: 40},
 		StatusCheck: true,
 		Archive:     ArchiveSchedule{Time: DefaultArchiveTime},
 		Currency:    Currency{Code: "USD", Rate: 1}}
@@ -227,7 +352,40 @@ func (s Settings) Normalize() Settings {
 		s.Archive.Time = d.Archive.Time
 	}
 	s.Language = oneOf(s.Language, d.Language, LangAuto, LangEN, LangZH)
-	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon, MenuSmart, MenuQuota, MenuCompact)
+	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon, MenuSmart, MenuQuota, MenuCompact, MenuCustom)
+	var items []MenuItem
+	for _, it := range s.MenuItems {
+		it.Kind = oneOf(it.Kind, "", ItemLive, ItemCost, ItemTokens, ItemAvg, ItemQuota, ItemTightest, ItemCache, ItemUsual)
+		if it.Kind != ItemQuota {
+			it.Source, it.Window = "", ""
+		}
+		if it.Kind == "" || (it.Kind == ItemQuota && (it.Source == "" || len(it.Source) > 64 || len(it.Window) > 32)) ||
+			slices.Contains(items, it) || len(items) == MaxMenuItems {
+			continue
+		}
+		items = append(items, it)
+	}
+	s.MenuItems = items
+	if s.MenuBar == MenuCustom && len(items) == 0 {
+		s.MenuBar = d.MenuBar
+	}
+	if len(s.PrivacyShortcut) > 64 {
+		s.PrivacyShortcut = ""
+	}
+	s.Orb.Style = oneOf(s.Orb.Style, OrbBall, OrbBall, OrbDock)
+	s.Orb.Edge = oneOf(s.Orb.Edge, "right", "left", "right")
+	s.Orb.DockY = min(max(s.Orb.DockY, 0), 1000)
+	s.Card.Theme = oneOf(s.Card.Theme, "auto", "light", "dark", "auto")
+	var cardItems []string
+	for _, it := range s.Card.Items {
+		if len(it) <= 16 && !slices.Contains(cardItems, it) && len(cardItems) < 4 {
+			cardItems = append(cardItems, it)
+		}
+	}
+	s.Card.Items = cardItems
+	if len(s.Orb.Display) > 128 {
+		s.Orb.Display = ""
+	}
 	if len(s.MenuQuotaSource) > 64 {
 		s.MenuQuotaSource = ""
 	}
@@ -245,6 +403,9 @@ func (s Settings) Normalize() Settings {
 	}
 	if !(s.Alerts.CostJumpUSD > 0 && s.Alerts.CostJumpUSD < 1e7) {
 		s.Alerts.CostJumpUSD = d.Alerts.CostJumpUSD
+	}
+	if !(s.Alerts.ExpiringPercent > 0 && s.Alerts.ExpiringPercent <= 100) {
+		s.Alerts.ExpiringPercent = d.Alerts.ExpiringPercent
 	}
 	if !(s.Budget.Daily >= 0 && s.Budget.Daily < 1e7) {
 		s.Budget.Daily = 0
@@ -287,6 +448,19 @@ func (s Settings) Normalize() Settings {
 		if !(v > 0 && v < 1e6) {
 			delete(s.Subscriptions, src)
 		}
+	}
+	aliases := map[string]string{}
+	for name, alias := range s.ProjectAliases {
+		alias = strings.TrimSpace(alias)
+		if name == "" || alias == "" || alias == name || len(name) > maxProjectName ||
+			len(alias) > maxProjectName || len(aliases) >= maxProjectAliases {
+			continue
+		}
+		aliases[name] = alias
+	}
+	s.ProjectAliases = nil
+	if len(aliases) > 0 {
+		s.ProjectAliases = aliases
 	}
 	return s
 }

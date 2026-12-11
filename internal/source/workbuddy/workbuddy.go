@@ -21,10 +21,12 @@ import (
 )
 
 // WorkBuddy is the China edition (data folder ~/.workbuddy); WorkBuddyAI
-// the international one (~/.workbuddy-ai). Same format.
+// the international one (~/.workbuddy-ai); CodeBuddy the CodeBuddy Code CLI
+// on its own (~/.codebuddy), which both embed. Same format.
 const (
 	WorkBuddy   usage.Source = "workbuddy"
 	WorkBuddyAI usage.Source = "workbuddy-ai"
+	CodeBuddy   usage.Source = "codebuddy"
 )
 
 func init() {
@@ -32,13 +34,17 @@ func init() {
 		src          usage.Source
 		label, color string
 		folder       string
-	}{{WorkBuddy, "WorkBuddy", "#06b6d4", ".workbuddy"}, {WorkBuddyAI, "WorkBuddy AI", "#0891b2", ".workbuddy-ai"}} {
+	}{{WorkBuddy, "WorkBuddy", "#06b6d4", ".workbuddy"}, {WorkBuddyAI, "WorkBuddy AI", "#0891b2", ".workbuddy-ai"},
+		{CodeBuddy, "CodeBuddy", "#7c3aed", ".codebuddy"}} {
 		src, folder := e.src, e.folder
 		source.Register(source.Spec{
 			Source: src, Label: e.label, Color: e.color,
-			Roots:  func(home string) []string { return roots(home, folder) },
-			Match:  match,
-			Detect: func(home string) bool { return home != "" && isDir(filepath.Join(home, folder)) },
+			Roots: func(home string) []string { return roots(home, folder) },
+			Match: match,
+			Detect: func(home string) bool {
+				r := roots(home, folder)
+				return len(r) > 0 && isDir(filepath.Dir(r[0]))
+			},
 			New: func(path string, d *source.Dedup, sink source.Sink) source.Parser {
 				return newParser(src, path, d, sink)
 			},
@@ -56,13 +62,20 @@ var (
 	knownRoot = map[string]bool{}
 )
 
-// roots is <data folder>/projects. The app's own config-dir variables are
-// not honoured (§4.9).
+// roots is <data folder>/projects. The WorkBuddy apps' config-dir
+// variables are not honoured (§4.9); the standalone CodeBuddy CLI's
+// CODEBUDDY_CONFIG_DIR is, since it moves that CLI's folder alone.
 func roots(home, folder string) []string {
-	if home == "" {
+	r := ""
+	switch {
+	case folder == ".codebuddy" && os.Getenv("CODEBUDDY_CONFIG_DIR") != "":
+		// the standalone CLI's own variable moves only the CLI's folder
+		r = filepath.Join(os.Getenv("CODEBUDDY_CONFIG_DIR"), "projects")
+	case home == "":
 		return nil
+	default:
+		r = filepath.Join(home, folder, "projects")
 	}
-	r := filepath.Join(home, folder, "projects")
 	rootMu.Lock()
 	knownRoot[r] = true
 	rootMu.Unlock()
@@ -85,10 +98,10 @@ func relParts(path string) ([]string, bool) {
 			return strings.Split(slash[len(rr):], "/"), true
 		}
 	}
-	// root not resolved yet: look for .workbuddy/projects in the path
+	// root not resolved yet: look for <data folder>/projects in the path
 	parts := strings.Split(slash, "/")
 	for i := 0; i+1 < len(parts); i++ {
-		if (parts[i] == ".workbuddy" || parts[i] == ".workbuddy-ai") && parts[i+1] == "projects" {
+		if (parts[i] == ".workbuddy" || parts[i] == ".workbuddy-ai" || parts[i] == ".codebuddy") && parts[i+1] == "projects" {
 			return parts[i+2:], true
 		}
 	}

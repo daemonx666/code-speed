@@ -334,7 +334,7 @@ func (p *poller) response(l layout, r msgRow, m sessMeta, path string) (usage.Re
 		return usage.Response{}, false
 	}
 	model, provider := modelOf(l, data)
-	return usage.Response{
+	resp := usage.Response{
 		Key:      "opencode:" + r.id,
 		Source:   OpenCode,
 		Agent:    agentID(path, r.session),
@@ -345,7 +345,9 @@ func (p *poller) response(l layout, r msgRow, m sessMeta, path string) (usage.Re
 		EndMs:    end,
 		Tokens:   tokens(t),
 		Final:    true,
-	}, true
+	}
+	resp.RecordUSD(data.Get("cost").Float())
+	return resp, true
 }
 
 // state reports the latest state of one session.

@@ -33,6 +33,7 @@ type Service struct {
 	mu            sync.Mutex
 	repriceMu     sync.Mutex
 	pricesMu      sync.Mutex
+	billsMu       sync.Mutex
 	priceReview   *pendingPriceReview
 	diagnosisMu   sync.Mutex
 	diagnosis     pricingDiagnosisCache
@@ -54,6 +55,9 @@ type Service struct {
 	Plugins []plugin.Loaded
 	// PricesCount and PricesError describe custom-prices.json
 	PricesCount int
+	// PricesMults counts the multipliers, PricesMode is the cost mode set
+	PricesMults int
+	PricesMode  string
 	PricesError error
 	lastExport  string
 	latest      *update.Release
@@ -114,6 +118,7 @@ func (s *Service) prices() *pricing.Table {
 	base := synced().Current(time.Now())
 	c, err := pricing.LoadCustom(appdir.CustomPrices())
 	s.PricesCount, s.PricesError = c.Count(), err
+	s.PricesMults, s.PricesMode = c.MultiplierCount(), c.Mode()
 	if err != nil {
 		return base
 	}
@@ -309,6 +314,9 @@ func (s *Service) Reload() {
 // doesn't hold.
 func (s *Service) UpdateSettings(n settings.Settings) error {
 	n = n.Normalize()
+	if err := n.Check(); err != nil {
+		return err
+	}
 	if n.ClaudeQuota != s.Settings().ClaudeQuota {
 		if err := s.applyBridge(n.ClaudeQuota); err != nil {
 			return err

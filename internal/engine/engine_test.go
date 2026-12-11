@@ -125,3 +125,65 @@ func TestLiveCostSpreadsCostLikeOutput(t *testing.T) {
 		t.Fatalf("last 30 days %v, want %d", s.Last30BySource, cost)
 	}
 }
+
+func TestCacheExpiryFollowsTheLatestReplyAndItsTier(t *testing.T) {
+	e := New(pricing.Bundled, time.UTC)
+	agentAt := func(id string) Agent {
+		e.Agent(usage.AgentState{Agent: id, Source: usage.ClaudeCode, Phase: usage.Idle, LastLineMs: t0 - 1000})
+		for _, a := range e.Snapshot(t0).Agents {
+			if a.ID == id {
+				return a
+			}
+		}
+		t.Fatalf("%s not listed", id)
+		return Agent{}
+	}
+	r := resp("w", "/c", t0-200_000, t0-180_000, 50)
+	r.CacheWrite = 3000
+	e.Response(r)
+	r = resp("r", "/c", t0-130_000, t0-120_000, 50)
+	r.CachedInput = 3000
+	e.Response(r)
+	if got := agentAt("/c").CacheExpiresMs; got != t0-120_000+5*60_000 {
+		t.Fatalf("5-minute cache expires %d, want %d", got-t0, -120_000+5*60_000)
+	}
+	r = resp("h", "/c", t0-70_000, t0-60_000, 50)
+	r.CacheWrite, r.CacheWrite1h = 2000, 2000
+	e.Response(r)
+	if got := agentAt("/c").CacheExpiresMs; got != t0-60_000+60*60_000 {
+		t.Fatalf("hour cache expires %d", got-t0)
+	}
+	// a provider that caches on its own (reads, never writes): none
+	r = resp("o", "/o", t0-30_000, t0-20_000, 50)
+	r.CachedInput = 900
+	e.Response(r)
+	if got := agentAt("/o").CacheExpiresMs; got != 0 {
+		t.Fatalf("read-only cache got an expiry %d", got)
+	}
+	// the latest reply without any cache: none
+	e.Response(resp("n", "/c", t0-10_000, t0-5000, 50))
+	if got := agentAt("/c").CacheExpiresMs; got != 0 {
+		t.Fatalf("uncached latest reply kept an expiry %d", got)
+	}
+}
+
+func TestCostModeCountsLoggedCosts(t *testing.T) {
+	tab, err := pricing.Bundled.With(&pricing.Custom{CostMode: pricing.CostRecorded})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	e := New(tab, time.UTC)
+	base := usage.Response{Source: "pi", Model: "claude-sonnet-4-5", EndMs: now.UnixMilli(), Final: true,
+		Tokens: usage.Tokens{Input: 1000, Output: 100}}
+	logged := base
+	logged.Key, logged.RecordedMicro = "a", 120_000
+	plain := base
+	plain.Key = "b"
+	e.Response(logged)
+	e.Response(plain)
+	v := e.Period(now.UnixMilli(), "today")
+	if v.CostMode != pricing.CostRecorded || v.Requests != 2 || v.Recorded != 1 || v.CostMicro != 120_000 || v.Unpriced != 0 {
+		t.Fatalf("period: mode %s requests %d recorded %d cost %d unpriced %d", v.CostMode, v.Requests, v.Recorded, v.CostMicro, v.Unpriced)
+	}
+}
