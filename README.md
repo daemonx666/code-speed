@@ -33,6 +33,7 @@
 | **Sessions** | Today's or the week's sessions with their totals; open one for every request: tokens, speed, time to first token and cost (read again from the session's own log). |
 | **Reminders** | Desktop notifications when a quota reaches 80 % / 95 %, when it would run out before resetting, (opt-in) when a weekly quota resets within 24 hours with much of it left, when the day's or month's spend reaches 80 % / 100 % of a budget, (opt-in) a new speed record, and (opt-in) a model clearly slower than usual over the last hour; each once per window, day or month (a slow model once every 3 hours). |
 | **Budget, currency, export** | Daily and monthly budgets with progress on the overview; costs shown in USD or 12 other currencies at a rate you set; CSV or JSON export by day, agent and model to Downloads. |
+| **Archive and backup** | In Settings → Data, choose **Archive now** to save usage and costs read so far, even with automatic archiving off. **Create backup** includes today's latest usage. Restoring on the same day adds missing requests and keeps local records. Backups exclude conversation text. |
 | **System** | One instance at a time (opening it again shows the panel), start at login (LaunchAgent, the Run key, XDG autostart), a global shortcut for the panel, an opt-in daily update check against GitHub releases that can install the update in place (download, SHA-256 check against the release, swap, restart; automatically if you turn that on), an opt-in daily price-table update, and an in-app editor for custom prices. |
 | **Where logs are read** | More log folders per agent, more home folders (another user's, a mounted machine's, a backup) searched like your own, and on Windows the agents inside WSL. Changing an agent's folders rereads its history once. |
 | **Plans vs API price** | Enter what each plan costs a month; the overview shows how much API-priced use the last 30 days bought, as a multiple of the fee. |
@@ -208,7 +209,7 @@ It writes only its own folder (`~/Library/Application Support/code-speed`, `%App
 | File | What |
 | --- | --- |
 | `settings.json` | your settings |
-| `history.json` | per-day totals of finished days (tokens, cost, requests per agent, model, project and hour); no prompts or replies |
+| `history.json` | daily totals for finished days and today's request usage and costs captured on archive or restore. Includes local log identifiers, but no prompts or replies. |
 | `alerts.json` | which reminders have fired, so a restart doesn't repeat them |
 | `prices/` | only with the price-table update on: the downloaded table and when it was last checked |
 | `quota/` | only with Claude limits on: the limits Claude Code last reported, your previous status line and a backup of Claude Code's `settings.json` |

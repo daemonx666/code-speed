@@ -255,7 +255,11 @@ function showTab(name, focus) {
   prefs.tab = name;
   save("prefs", prefs);
   if (name === "stats") refreshPeriod();
-  if (name === "settings") { refreshSettings(); refreshBills(); }
+  if (name === "settings") {
+    refreshSettings();
+    refreshBills();
+    if (prefs.settingsSection === "data") refreshArchiveManagement();
+  }
   if (name === "sessions") refreshSessions();
   refreshICloud();
 }
@@ -265,6 +269,7 @@ function showSettingsSection(name, focus) {
   selectTab(settingsTabs, tab, focus);
   prefs.settingsSection = tab.dataset.section;
   save("prefs", prefs);
+  if (prefs.tab === "settings" && prefs.settingsSection === "data") refreshArchiveManagement();
 }
 
 function bindTabs(group, activate) {
@@ -754,11 +759,12 @@ function renderSessions(s) {
   $("sessions-none").hidden = sessionsRange === "search" || Object.keys(groups).length > 0;
 }
 
-function clock(ms, withDate) {
+function clock(ms, withDate, withSeconds = false) {
   if (!ms) return "—";
   const d = new Date(ms);
   const o = { hour: "2-digit", minute: "2-digit", hour12: false };
   if (withDate) Object.assign(o, { month: "short", day: "numeric" });
+  if (withSeconds) o.second = "2-digit";
   return d.toLocaleString(LANG, o);
 }
 
@@ -2480,6 +2486,10 @@ function renderSettingsExtras(sv) {
   archiveTime.disabled = !!archive.off;
   if (document.activeElement !== archiveTime) archiveTime.value = archive.time || "";
   renderArchiveStatus(snap?.archiveStatus);
+  if (document.activeElement !== $("set-archive-retention")) {
+    $("set-archive-retention").value = String(archive.retentionMonths || 0);
+  }
+  renderArchiveManagement();
   renderPriceSync(sv);
   const us = $("update-status");
   const get = $("update-get");
@@ -2492,16 +2502,38 @@ function renderSettingsExtras(sv) {
   renderStatusPick();
 }
 
+let archiving = false;
+let archiveFailure = "";
 function renderArchiveStatus(archive = {}) {
+  const button = $("archive-now");
+  button.disabled = archiving || !snap?.ready;
+  button.textContent = t(archiving ? "archive.saving" : "archive.now");
   const node = $("archive-status");
   const parts = [];
-  if (archive.savedAtMs) parts.push(t("archive.lastSaved", { t: clock(archive.savedAtMs, true) }));
-  if (archive.error) parts.push(t("archive.failed"));
+  if (archive.savedAtMs) parts.push(t("archive.lastSaved", { t: clock(archive.savedAtMs, true, true) }));
+  if (archiveFailure) parts.push(t(archiveFailure));
+  else if (archive.error) parts.push(t("archive.failed"));
   const text = parts.join(" · ");
   if (node.textContent !== text) node.textContent = text;
-  node.hidden = !text;
   node.title = archive.error || "";
 }
+
+$("archive-now").addEventListener("click", async () => {
+  if (archiving || !snap?.ready) return;
+  archiving = true;
+  archiveFailure = "";
+  renderArchiveStatus(snap.archiveStatus);
+  try {
+    await saving;
+    const result = await post("/api/archive/now");
+    snap.archiveStatus = result;
+  } catch (e) {
+    archiveFailure = e.status === 503 ? "archive.loading" : "archive.manualFailed";
+  } finally {
+    archiving = false;
+    renderArchiveStatus(snap.archiveStatus);
+  }
+});
 
 function renderPriceSync(sv, note) {
   const pt = sv.priceTable || {};
@@ -3467,12 +3499,216 @@ $("icloud-sync-now").addEventListener("click", async ({ currentTarget: button })
   }
 });
 
+let archiveManagement = null;
+let archiveManagementPending = false;
+let archiveManagementAt = 0;
+let archiveCleanupBusy = false;
+let archiveCleanupPlan = null;
+let archiveRetentionChoice = null;
+
+function archiveBytes(value) {
+  const bytes = Math.max(0, Number(value) || 0);
+  if (bytes < 1024) return bytes.toLocaleString() + " B";
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return (bytes / 1024 ** unit).toLocaleString(LANG, { maximumFractionDigits: 1 }) + " " + ["B", "KB", "MB", "GB"][unit];
+}
+
+function archiveManageError(status) {
+  return t(status === 503 ? "archive.loading" : status === 409 ? "archiveManage.stale" : status === 400 ? "archiveManage.invalid" : "archiveManage.failed");
+}
+
+function renderArchiveManagement() {
+  const data = archiveManagement;
+  $("archive-cleanup-preview").disabled = archiveCleanupBusy || !snap?.ready || !data;
+  $("set-archive-retention").disabled = archiveCleanupBusy || !snap?.ready;
+  if (!data) return;
+  $("archive-size").textContent = t(data.days ? "archiveManage.stats" : "archiveManage.empty", {
+    size: archiveBytes(data.bytes), days: data.days.toLocaleString(), from: data.from, through: data.through,
+  });
+  $("archive-source-sizes").replaceChildren(...(data.sources || []).map((row) => el("li", "", t("archiveManage.source", {
+    tool: label(row.source), size: archiveBytes(row.bytes), days: row.days.toLocaleString(),
+  }))));
+  const select = $("archive-cleanup-source");
+  const sourceList = [...new Set([...(snap?.sources || []).map((row) => row.id), ...(data.sources || []).map((row) => row.source)])].sort();
+  const sourceOptionsKey = LANG + JSON.stringify(sourceList);
+  if (select.dataset.sources !== sourceOptionsKey) {
+    const selected = select.value;
+    select.replaceChildren(new Option(t("archiveManage.allTools"), ""), ...sourceList.map((source) => new Option(label(source), source)));
+    select.value = sourceList.includes(selected) ? selected : "";
+    select.dataset.sources = sourceOptionsKey;
+  }
+  const status = data.retentionStatus || {};
+  const node = $("archive-retention-status");
+  node.hidden = !status.error && !status.atMs;
+  node.classList.toggle("sensitive", !!status.backup);
+  node.title = status.error || "";
+  node.textContent = status.error ? t("archiveManage.retentionFailed") : status.atMs ? t("archiveManage.retentionDone", {
+    time: clock(status.atMs, true), path: PRIVATE ? "•••" : status.backup || "—",
+  }) : "";
+}
+
+async function refreshArchiveManagement() {
+  if (archiveManagementPending || !snap?.ready) return;
+  archiveManagementPending = true;
+  archiveManagementAt = Date.now();
+  try {
+    const response = await fetch("/api/archive/manage", { cache: "no-store" });
+    if (!response.ok) {
+      archiveManagement = null;
+      renderArchiveManagement();
+      $("archive-size").textContent = archiveManageError(response.status);
+      return;
+    }
+    archiveManagement = await response.json();
+    renderArchiveManagement();
+  } catch {
+    archiveManagement = null;
+    renderArchiveManagement();
+    $("archive-size").textContent = t("archiveManage.failed");
+  } finally {
+    archiveManagementPending = false;
+  }
+}
+
+function archiveCleanupDates() {
+  const custom = $("archive-cleanup-range").value === "custom";
+  $("archive-cleanup-dates").hidden = !custom;
+  $("archive-cleanup-through").required = custom;
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  for (const id of ["archive-cleanup-from", "archive-cleanup-through"]) {
+    $(id).max = localDate(yesterday);
+    $(id).disabled = !custom;
+  }
+}
+$("archive-cleanup-range").addEventListener("change", archiveCleanupDates);
+
+const archiveCleanupDialog = $("archive-cleanup-dialog");
+function showArchiveCleanupDialog() {
+  $("archive-cleanup-dialog-status").textContent = "";
+  $("archive-cleanup-dialog-status").classList.remove("sensitive");
+  $("archive-cleanup-confirm").hidden = false;
+  $("archive-cleanup-confirm").disabled = false;
+  if (!archiveCleanupDialog.open) archiveCleanupDialog.showModal();
+}
+
+$("archive-cleanup-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (archiveCleanupBusy || !snap?.ready) return;
+  archiveCleanupDates();
+  if (!event.currentTarget.reportValidity()) return;
+  const custom = $("archive-cleanup-range").value === "custom";
+  const query = { source: $("archive-cleanup-source").value };
+  if (custom) {
+    query.from = $("archive-cleanup-from").value;
+    query.through = $("archive-cleanup-through").value;
+    if (query.from && query.from > query.through) {
+      $("archive-cleanup-status").textContent = t("archiveManage.invalid");
+      return;
+    }
+  } else query.months = Number($("archive-cleanup-range").value);
+  archiveCleanupBusy = true;
+  archiveCleanupPlan = null;
+  archiveRetentionChoice = null;
+  $("archive-cleanup-status").textContent = t("archiveManage.loading");
+  renderArchiveManagement();
+  try {
+    await saving;
+    const result = await post("/api/archive/cleanup/preview", query);
+    archiveCleanupPlan = result;
+    $("archive-cleanup-status").textContent = "";
+    $("archive-cleanup-title").textContent = t("archiveManage.preview");
+    $("archive-cleanup-summary").textContent = result.requests ? t("archiveManage.summary", {
+      requests: result.requests.toLocaleString(), days: result.days.toLocaleString(), size: archiveBytes(result.bytes),
+    }) : t("archiveManage.noMatch");
+    $("archive-cleanup-scope").textContent = t("archiveManage.scope", {
+      tool: query.source ? label(query.source) : t("archiveManage.allTools"),
+      from: result.from || t("archiveManage.beginning"), through: result.through,
+    });
+    $("archive-cleanup-confirm").textContent = t("archiveManage.confirm");
+    showArchiveCleanupDialog();
+    $("archive-cleanup-confirm").disabled = !result.requests;
+  } catch (error) {
+    $("archive-cleanup-status").textContent = archiveManageError(error.status);
+  } finally {
+    archiveCleanupBusy = false;
+    renderArchiveManagement();
+  }
+});
+
+$("set-archive-retention").addEventListener("change", ({ target }) => {
+  const months = Number(target.value);
+  const current = curSettings().archive?.retentionMonths || 0;
+  target.value = String(current);
+  if (months === current) return;
+  if (!months) {
+    patchNested("archive", { retentionMonths: 0 });
+    return;
+  }
+  archiveRetentionChoice = months;
+  archiveCleanupPlan = null;
+  $("archive-cleanup-title").textContent = t("archiveManage.retention");
+  $("archive-cleanup-summary").textContent = t("archiveManage.retentionConfirm", { months });
+  $("archive-cleanup-scope").textContent = t("archiveManage.restoreRetention");
+  $("archive-cleanup-confirm").textContent = t("archiveManage.enable");
+  showArchiveCleanupDialog();
+});
+
+archiveCleanupDialog.addEventListener("cancel", (event) => {
+  if (archiveCleanupBusy) event.preventDefault();
+});
+archiveCleanupDialog.addEventListener("close", () => {
+  archiveCleanupPlan = null;
+  archiveRetentionChoice = null;
+});
+
+$("archive-cleanup-confirm").addEventListener("click", async ({ currentTarget }) => {
+  if (archiveCleanupBusy) return;
+  if (archiveRetentionChoice != null) {
+    const months = archiveRetentionChoice;
+    patchNested("archive", { retentionMonths: months });
+    archiveCleanupDialog.close();
+    return;
+  }
+  const plan = archiveCleanupPlan;
+  if (!plan?.id || !plan.requests) return;
+  archiveCleanupBusy = true;
+  currentTarget.disabled = true;
+  const closeButton = archiveCleanupDialog.querySelector("form button");
+  closeButton.disabled = true;
+  $("archive-cleanup-dialog-status").textContent = t("archiveManage.working");
+  renderArchiveManagement();
+  try {
+    await saving;
+    const result = await post("/api/archive/cleanup/apply", { id: plan.id });
+    archiveCleanupPlan = null;
+    const message = t("archiveManage.done", { requests: result.requests.toLocaleString(), path: PRIVATE ? "•••" : result.backup });
+    $("archive-cleanup-dialog-status").textContent = message;
+    $("archive-cleanup-dialog-status").classList.add("sensitive");
+    $("archive-cleanup-status").textContent = message;
+    $("archive-cleanup-status").classList.add("sensitive");
+    currentTarget.hidden = true;
+    lastPeriodText = "";
+    await refreshArchiveManagement();
+  } catch (error) {
+    $("archive-cleanup-dialog-status").textContent = archiveManageError(error.status);
+    if (error.status === 409) archiveCleanupPlan = null;
+  } finally {
+    archiveCleanupBusy = false;
+    closeButton.disabled = false;
+    currentTarget.disabled = !archiveCleanupPlan;
+    renderArchiveManagement();
+  }
+});
+archiveCleanupDates();
+
 let archiveReview = null;
 let archiveReading;
 let archiveBusy = false;
 let archiveVisibleRows = 20;
 
 function archiveErrorMessage(status) {
+  if (status === 503) return t("archive.loading");
   return t(status === 409 ? "backup.stale" : status === 400 || status === 413 ? "backup.invalid" : "backup.failed");
 }
 
@@ -3664,6 +3900,7 @@ function render(s) {
   renderPriceActions();
   if (prefs.tab === "settings") {
     renderArchiveStatus(s.archiveStatus);
+    renderArchiveManagement();
     renderMenuBarPreview();
   }
   if (!s.ready) {
@@ -3689,6 +3926,7 @@ async function tick() {
     if (sourceDialog.open && ticks % 5 === 0) refreshSourceDiagnostics();
     if (prefs.tab === "stats" && ticks % 5 === 0) { refreshPeriod(); refreshActivity(); }
     if (prefs.tab === "settings" && ticks % 5 === 0) refreshICloud();
+    if (prefs.tab === "settings" && prefs.settingsSection === "data" && Date.now() - archiveManagementAt > 30_000) refreshArchiveManagement();
     if (prefs.tab === "overview" && ticks % 10 === 0) refreshAlerts();
     if (ticks % 30 === 0) refreshStatus();
     if (prefs.tab === "sessions" && ticks % 5 === 0) refreshSessions();

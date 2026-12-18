@@ -47,7 +47,11 @@ func (e *Engine) DeviceUsage(now time.Time) []DeviceDay {
 			if a.Requests <= 0 || e.restored[src][date] {
 				continue
 			}
-			totals.Add(DeviceTotals{a.Requests, a.Input, a.CachedInput, a.Output, a.CostMicro, a.Unpriced})
+			local := *a
+			if imported := d.imported[src]; imported != nil {
+				local.sub(imported)
+			}
+			totals.Add(DeviceTotals{local.Requests, local.Input, local.CachedInput, local.Output, local.CostMicro, local.Unpriced})
 		}
 		if totals.Requests > 0 {
 			out = append(out, DeviceDay{date, totals})

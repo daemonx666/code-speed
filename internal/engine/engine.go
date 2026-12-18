@@ -28,8 +28,9 @@ const (
 )
 
 type entry struct {
-	r    usage.Response
-	cost pricing.Cost
+	r        usage.Response
+	cost     pricing.Cost
+	imported bool // restored without a local log
 }
 
 // Engine holds the state. It is safe for concurrent use.
@@ -52,6 +53,7 @@ type Engine struct {
 	openUsage      map[string]*entry
 	checkpointTime int64
 	checkpoint     []checkpointEntry
+	cleanup        []archiveCleanupRange
 	// closed is, per agent, the last day kept in the history file:
 	// responses that end on or before it are already counted there
 	closed   map[usage.Source]string
@@ -87,11 +89,20 @@ func (e *Engine) Response(r usage.Response) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	date := e.dayOf(r.EndMs)
-	if date <= e.closed[r.Source] || e.restored[r.Source][date] {
+	if date <= e.closed[r.Source] || e.restored[r.Source][date] || e.wasCleaned(r.Source, date) {
 		return // counted in the history file already
 	}
 	old := e.known[r.Key]
 	pending := e.openUsage[r.Key]
+	// Backups carry a digest instead of the original request key. A later
+	// local read replaces that contribution and resumes normal tracking.
+	if d := e.days[date]; old == nil && pending == nil && d != nil && d.imported[r.Source] != nil {
+		key := archiveRequestKey(r)
+		if saved := e.openUsage[key]; saved != nil && saved.imported {
+			pending = saved
+			delete(e.openUsage, key)
+		}
+	}
 	if old == nil {
 		old = pending
 		if len(e.order) < knownMax {

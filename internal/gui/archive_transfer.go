@@ -11,6 +11,50 @@ import (
 )
 
 func archiveAPI(mux *http.ServeMux, s *service.Service) {
+	mux.HandleFunc("GET /api/archive/manage", func(w http.ResponseWriter, r *http.Request) {
+		summary, err := s.ArchiveManagement()
+		if err != nil {
+			archiveError(w, err)
+			return
+		}
+		writeJSON(w, summary)
+	})
+	mux.HandleFunc("POST /api/archive/cleanup/preview", func(w http.ResponseWriter, r *http.Request) {
+		var filter engine.ArchiveCleanupFilter
+		if !sessionJSON(w, r, &filter) {
+			return
+		}
+		review, err := s.PreviewArchiveCleanup(filter)
+		if err != nil {
+			archiveError(w, err)
+			return
+		}
+		writeJSON(w, review)
+	})
+	mux.HandleFunc("POST /api/archive/cleanup/apply", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ ID string }
+		if !sessionJSON(w, r, &q) {
+			return
+		}
+		result, err := s.ConfirmArchiveCleanup(r.Context(), q.ID)
+		if err != nil {
+			archiveError(w, err)
+			return
+		}
+		writeJSON(w, result)
+	})
+	mux.HandleFunc("POST /api/archive/now", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{}
+		if !sessionJSON(w, r, &body) {
+			return
+		}
+		status, err := s.ArchiveNow()
+		if err != nil {
+			archiveError(w, err)
+			return
+		}
+		writeJSON(w, status)
+	})
 	mux.HandleFunc("POST /api/archive/export", func(w http.ResponseWriter, r *http.Request) {
 		var body struct{}
 		if !sessionJSON(w, r, &body) {
@@ -69,7 +113,7 @@ func archiveAPI(mux *http.ServeMux, s *service.Service) {
 func archiveError(w http.ResponseWriter, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, engine.ErrInvalidArchive):
+	case errors.Is(err, engine.ErrInvalidArchive), errors.Is(err, engine.ErrInvalidArchiveCleanup):
 		status = http.StatusBadRequest
 	case errors.Is(err, engine.ErrStaleArchive):
 		status = http.StatusConflict

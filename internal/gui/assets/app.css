@@ -289,6 +289,13 @@ select { font: inherit; font-size: 12px; color: var(--fg); background: var(--pil
 .archive-time { font: inherit; color: var(--fg); background: var(--pill); border: .5px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 .archive-time:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .archive-time:disabled { opacity: .5; }
+#archive-manager #archive-size, #archive-retention-status, #archive-cleanup-status,
+#archive-cleanup-dialog .price-review-note { overflow-wrap: anywhere; }
+#archive-manager .field { flex-wrap: wrap; }
+#archive-manager .field > select { margin-left: auto; }
+#archive-cleanup-form > .row { flex-wrap: wrap; }
+#archive-manager .btn:disabled, #archive-cleanup-confirm:disabled { opacity: .55; cursor: default; }
+#archive-cleanup-confirm:not(:disabled) { border-color: var(--red); color: var(--red); }
 .sources { list-style: none; margin: 0; padding: 0; }
 .sources li { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: .5px solid var(--line); }
 .sources li:first-child { border-top: 0; }

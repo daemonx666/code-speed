@@ -47,11 +47,15 @@ type Monitor struct {
 	collectionMu sync.Mutex
 	collection   map[usage.Source]*collectionState
 
-	historyMu    sync.Mutex
-	retired      bool
-	archiveClock time.Time
-	archiveRetry time.Time
-	archiveError string
+	historyMu       sync.Mutex
+	retired         bool
+	archiveClock    time.Time
+	archiveRetry    time.Time
+	archiveError    string
+	retentionMonths int
+	retentionDay    string
+	retentionRetry  time.Time
+	retentionStatus ArchiveRetentionStatus
 
 	// HistoryPath is where finished days are kept; "" keeps none
 	HistoryPath string
@@ -101,7 +105,7 @@ func (m *Monitor) saveHistory(now time.Time) {
 	}
 }
 
-// ArchiveStatus shows when the latest scheduled write succeeded.
+// ArchiveStatus shows when the latest manual or scheduled write succeeded.
 type ArchiveStatus struct {
 	SavedAtMs int64  `json:"savedAtMs,omitzero"`
 	Error     string `json:"error,omitempty"`
@@ -123,6 +127,20 @@ func (m *Monitor) SetArchiveSchedule(enabled bool, clock string) {
 	}
 }
 
+// ArchiveNow saves all usage read so far, even when the schedule is disabled.
+func (m *Monitor) ArchiveNow(now time.Time) error {
+	m.historyMu.Lock()
+	defer m.historyMu.Unlock()
+	if m.retired || m.HistoryPath == "" {
+		return errors.New("history monitor is unavailable")
+	}
+	if err := m.Engine.SaveDailyArchive(m.HistoryPath, now.UnixMilli()); err != nil {
+		return err
+	}
+	m.archiveRetry, m.archiveError = time.Time{}, ""
+	return nil
+}
+
 func (m *Monitor) saveArchiveIfDue(now time.Time) {
 	m.historyMu.Lock()
 	defer m.historyMu.Unlock()
@@ -132,12 +150,14 @@ func (m *Monitor) saveArchiveIfDue(now time.Time) {
 	y, mo, d := now.Date()
 	// Compare wall-clock minutes. A skipped hour due to daylight saving
 	// still gets a write on the first tick after the requested time.
-	h, min, _ := now.Clock()
-	if 60*h+min < 60*m.archiveClock.Hour()+m.archiveClock.Minute() {
+	due := 60*m.archiveClock.Hour() + m.archiveClock.Minute()
+	if 60*now.Hour()+now.Minute() < due {
 		return
 	}
 	midnight := time.Date(y, mo, d, 0, 0, 0, 0, now.Location())
-	if m.Engine.CheckpointTime() >= midnight.UnixMilli() {
+	// A manual save earlier today must not suppress the scheduled write.
+	saved := time.UnixMilli(m.Engine.CheckpointTime()).In(now.Location())
+	if !saved.Before(midnight) && 60*saved.Hour()+saved.Minute() >= due {
 		return
 	}
 	if err := m.Engine.SaveDailyArchive(m.HistoryPath, now.UnixMilli()); err != nil {
@@ -375,7 +395,9 @@ func (m *Monitor) Rediscover(now time.Time) {
 // Run follows the logs until ctx ends. Seed first.
 func (m *Monitor) Run(ctx context.Context) {
 	if ctx.Err() == nil {
-		m.saveArchiveIfDue(time.Now())
+		now := time.Now()
+		m.saveArchiveIfDue(now)
+		m.retainArchiveIfDue(ctx, now)
 	}
 	hot := time.NewTicker(hotPoll)
 	disc := time.NewTicker(discover)
@@ -399,7 +421,9 @@ func (m *Monitor) Run(ctx context.Context) {
 			m.SaveHistory(now)
 		case now := <-disc.C:
 			m.Rediscover(now)
-			m.saveArchiveIfDue(time.Now())
+			now = time.Now()
+			m.saveArchiveIfDue(now)
+			m.retainArchiveIfDue(ctx, now)
 		}
 	}
 }

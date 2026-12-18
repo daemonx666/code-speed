@@ -154,8 +154,9 @@ func (s Settings) ProjectLabel(name string) string {
 const DefaultArchiveTime = "23:55"
 
 type ArchiveSchedule struct {
-	Off  bool   `json:"off,omitempty"`
-	Time string `json:"time"`
+	Off             bool   `json:"off,omitempty"`
+	Time            string `json:"time"`
+	RetentionMonths int    `json:"retentionMonths,omitempty"`
 }
 
 // Orb is the floating speed window: shown or not, and where the user left
@@ -350,6 +351,11 @@ func (s Settings) Normalize() Settings {
 		s.Archive.Time = clock.Format("15:04")
 	} else {
 		s.Archive.Time = d.Archive.Time
+	}
+	switch s.Archive.RetentionMonths {
+	case 3, 6, 12:
+	default:
+		s.Archive.RetentionMonths = 0
 	}
 	s.Language = oneOf(s.Language, d.Language, LangAuto, LangEN, LangZH)
 	s.MenuBar = oneOf(s.MenuBar, d.MenuBar, MenuSpeed, MenuSpeedCost, MenuCost, MenuIcon, MenuSmart, MenuQuota, MenuCompact, MenuCustom)

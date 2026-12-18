@@ -29,6 +29,7 @@ type historyFile struct {
 	Days           []*day                           `json:"days"`
 	CheckpointTime int64                            `json:"checkpointMs,omitzero"`
 	Checkpoint     []checkpointEntry                `json:"checkpoint,omitempty"`
+	Cleanup        []archiveCleanupRange            `json:"cleanup,omitempty"`
 }
 
 // SetSources tells the engine which agents are being read, so the history
@@ -78,6 +79,9 @@ func (e *Engine) LoadHistory(path string) error {
 		return nil
 	}
 	if h.Version != historyVersion {
+		e.mu.Lock()
+		e.cleanup = h.Cleanup
+		e.mu.Unlock()
 		// kept, not deleted: an older build reads it if the user goes back
 		_ = os.Rename(path, fmt.Sprintf("%s.v%d", path, h.Version))
 		return nil
@@ -94,6 +98,7 @@ func (e *Engine) LoadHistory(path string) error {
 		e.closed[src] = c
 	}
 	e.restored = h.Restored
+	e.cleanup = h.Cleanup
 	e.restoreCheckpoint(h)
 	return nil
 }
@@ -115,14 +120,7 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 	defer e.mu.Unlock()
 
 	now := time.UnixMilli(nowMs)
-	yesterday := now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
-	h := e.history(yesterday)
-	for _, src := range e.activeSources() {
-		if h.Closed[src] < yesterday {
-			h.Closed[src] = yesterday
-		}
-	}
-	h.Checkpoint = e.usageCheckpoint(h.Closed, capture)
+	h := e.historyForSave(now, capture)
 	if capture {
 		h.CheckpointTime = nowMs
 	}
@@ -137,10 +135,24 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 	return nil
 }
 
+// historyForSave seals prior days and keeps only still-open requests in
+// the checkpoint, including when a restore runs just after midnight.
+func (e *Engine) historyForSave(now time.Time, capture bool) historyFile {
+	yesterday := now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
+	h := e.history(yesterday)
+	for _, src := range e.activeSources() {
+		if h.Closed[src] < yesterday {
+			h.Closed[src] = yesterday
+		}
+	}
+	h.Checkpoint = e.usageCheckpoint(h.Closed, capture, now.In(e.loc).Format(time.DateOnly))
+	return h
+}
+
 // history builds a file snapshot through the given day with e.mu held.
 func (e *Engine) history(through string) historyFile {
 	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed), Restored: e.restored,
-		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint}
+		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint, Cleanup: e.cleanup}
 	for date, d := range e.days {
 		if date <= through {
 			h.Days = append(h.Days, d)
@@ -227,6 +239,7 @@ func (e *Engine) Forget(src usage.Source) {
 		if a := d.bySource[src]; a != nil {
 			d.total.sub(a)
 			delete(d.bySource, src)
+			delete(d.imported, src)
 		}
 		for k := range d.byModel {
 			if k.Source == src {

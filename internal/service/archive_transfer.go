@@ -32,9 +32,12 @@ type archivePreferences struct {
 }
 
 func preferencesOf(s settings.Settings) archivePreferences {
+	archive := s.Archive
+	// Retention is a local deletion policy and is configured on this device.
+	archive.RetentionMonths = 0
 	return archivePreferences{
 		Language: s.Language, MenuBar: s.MenuBar, Theme: s.Theme, Numbers: s.Numbers,
-		MenuQuotaSource: s.MenuQuotaSource, Alerts: s.Alerts, Budget: s.Budget, Currency: s.Currency, Archive: s.Archive,
+		MenuQuotaSource: s.MenuQuotaSource, Alerts: s.Alerts, Budget: s.Budget, Currency: s.Currency, Archive: archive,
 		Subscriptions: s.Subscriptions, Order: s.Order, Hidden: s.Hidden,
 	}
 }
@@ -42,7 +45,8 @@ func preferencesOf(s settings.Settings) archivePreferences {
 func (p archivePreferences) apply(s settings.Settings) settings.Settings {
 	s.Language, s.MenuBar, s.Theme, s.Numbers = p.Language, p.MenuBar, p.Theme, p.Numbers
 	s.MenuQuotaSource = p.MenuQuotaSource
-	s.Alerts, s.Budget, s.Currency, s.Archive = p.Alerts, p.Budget, p.Currency, p.Archive
+	s.Alerts, s.Budget, s.Currency = p.Alerts, p.Budget, p.Currency
+	s.Archive.Off, s.Archive.Time = p.Archive.Off, p.Archive.Time
 	s.Subscriptions, s.Order, s.Hidden = p.Subscriptions, p.Order, p.Hidden
 	return s.Normalize()
 }
@@ -67,6 +71,18 @@ type pendingArchiveRestore struct {
 	preferences   *archivePreferences
 	priorSettings archivePreferences
 	expires       time.Time
+}
+
+func (s *Service) ArchiveNow() (monitor.ArchiveStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.ready.Load() {
+		return monitor.ArchiveStatus{}, ErrArchiveLoading
+	}
+	if err := s.mon.ArchiveNow(time.Now()); err != nil {
+		return monitor.ArchiveStatus{}, err
+	}
+	return s.mon.ArchiveStatus(), nil
 }
 
 func (s *Service) ExportArchive() (string, error) {
@@ -136,7 +152,7 @@ func (s *Service) ConfirmArchive(ctx context.Context, id string) (string, error)
 	if r == nil || r.archiveReview.ID != id || r.monitor != s.mon || r.plan == nil || time.Now().After(r.expires) {
 		return "", engine.ErrStaleArchive
 	}
-	backup, err := s.mon.Engine.ApplyArchiveRestore(ctx, r.plan, appdir.History(), time.Now())
+	backup, err := s.mon.ApplyArchiveRestore(ctx, r.plan, time.Now())
 	if err == nil {
 		r.plan = nil
 	}

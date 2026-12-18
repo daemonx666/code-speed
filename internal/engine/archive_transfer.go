@@ -20,17 +20,19 @@ var (
 )
 
 type portableHistory struct {
-	Version int    `json:"version"`
-	Days    []*day `json:"days"`
+	Version    int               `json:"version"`
+	Days       []*day            `json:"days"`
+	Checkpoint []checkpointEntry `json:"checkpoint,omitempty"`
 }
 
-// ExportArchive exports completed calendar days and excludes live offsets,
-// log messages and today's unfinished checkpoint.
+// ExportArchive includes today's live usage independently of the last local
+// archive. Keep it separate so restoring a backup never seals a partial day.
 func (e *Engine) ExportArchive(now time.Time) ([]byte, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	h := e.history(now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly))
-	return json.Marshal(portableHistory{Version: h.Version, Days: h.Days})
+	h := e.historyForSave(now, true)
+	rows := e.archiveRequests(h.Checkpoint, now.In(e.loc).Format(time.DateOnly))
+	return json.Marshal(portableHistory{Version: h.Version, Days: h.Days, Checkpoint: rows})
 }
 
 type ArchiveRestoreEntry struct {
@@ -43,7 +45,9 @@ type ArchiveRestoreEntry struct {
 type ArchiveRestorePlan struct {
 	owner   *Engine
 	history portableHistory
+	today   string
 	entries []ArchiveRestoreEntry
+	pending []checkpointEntry
 }
 
 func (p *ArchiveRestorePlan) Entries() []ArchiveRestoreEntry { return slices.Clone(p.entries) }
@@ -105,14 +109,18 @@ func (e *Engine) PreviewArchiveRestore(data []byte, now time.Time) (*ArchiveRest
 		}
 		seen[d.date] = true
 	}
+	today := now.In(e.loc).Format(time.DateOnly)
+	if !e.prepareArchiveRequests(&h, today) {
+		return nil, ErrInvalidArchive
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return &ArchiveRestorePlan{owner: e, history: h, entries: e.archiveRestoreEntries(h, now)}, nil
+	entries, pending := e.archiveRestoreEntries(h, today)
+	return &ArchiveRestorePlan{owner: e, history: h, today: today, entries: entries, pending: pending}, nil
 }
 
-func (e *Engine) archiveRestoreEntries(h portableHistory, now time.Time) []ArchiveRestoreEntry {
-	today := now.In(e.loc).Format(time.DateOnly)
-	rows := []ArchiveRestoreEntry{}
+func (e *Engine) archiveRestoreEntries(h portableHistory, today string) ([]ArchiveRestoreEntry, []checkpointEntry) {
+	rows, pending := e.compareArchiveRequests(h.Checkpoint, today)
 	for _, incoming := range h.Days {
 		current := e.days[incoming.date]
 		for src, totals := range incoming.bySource {
@@ -138,9 +146,9 @@ func (e *Engine) archiveRestoreEntries(h portableHistory, now time.Time) []Archi
 		}
 	}
 	slices.SortFunc(rows, func(a, b ArchiveRestoreEntry) int {
-		return cmp.Or(cmp.Compare(a.Date, b.Date), cmp.Compare(a.Source, b.Source))
+		return cmp.Or(cmp.Compare(a.Date, b.Date), cmp.Compare(a.Source, b.Source), cmp.Compare(a.Status, b.Status))
 	})
-	return rows
+	return rows, pending
 }
 
 // ApplyArchiveRestore copies only the rows the preview showed as additions.
@@ -148,11 +156,16 @@ func (e *Engine) archiveRestoreEntries(h portableHistory, now time.Time) []Archi
 func (e *Engine) ApplyArchiveRestore(ctx context.Context, plan *ArchiveRestorePlan, path string, now time.Time) (string, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if plan == nil || plan.owner != e || !slices.Equal(plan.entries, e.archiveRestoreEntries(plan.history, now)) {
+	if plan == nil || plan.owner != e || plan.today != now.In(e.loc).Format(time.DateOnly) {
 		return "", ErrStaleArchive
 	}
-	yesterday := now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
-	candidate := e.history(yesterday)
+	entries, pending := e.archiveRestoreEntries(plan.history, plan.today)
+	if !slices.Equal(plan.entries, entries) || !slices.Equal(plan.pending, pending) {
+		return "", ErrStaleArchive
+	}
+	// A partial merge persists the latest local requests too. Keep the
+	// archive timestamp unchanged so the scheduled save still runs.
+	candidate := e.historyForSave(now, len(pending) != 0)
 	candidate.Restored = maps.Clone(e.restored)
 	if candidate.Restored == nil {
 		candidate.Restored = map[usage.Source]map[string]bool{}
@@ -163,7 +176,7 @@ func (e *Engine) ApplyArchiveRestore(ctx context.Context, plan *ArchiveRestorePl
 	}
 	merged := map[string]*day{}
 	for _, row := range plan.entries {
-		if row.Status != "add" {
+		if row.Status != "add" || row.Date == plan.today {
 			continue
 		}
 		d := merged[row.Date]
@@ -179,9 +192,10 @@ func (e *Engine) ApplyArchiveRestore(ctx context.Context, plan *ArchiveRestorePl
 		dates[row.Date] = true
 		candidate.Restored[row.Source] = dates
 	}
-	if len(merged) == 0 {
+	if len(merged) == 0 && len(pending) == 0 {
 		return "", nil
 	}
+	candidate.Checkpoint = append(candidate.Checkpoint, pending...)
 	candidate.Days = slices.DeleteFunc(candidate.Days, func(d *day) bool { return merged[d.date] != nil })
 	candidate.Days = append(candidate.Days, slices.Collect(maps.Values(merged))...)
 	slices.SortFunc(candidate.Days, func(a, b *day) int { return cmp.Compare(a.date, b.date) })
@@ -197,6 +211,9 @@ func (e *Engine) ApplyArchiveRestore(ctx context.Context, plan *ArchiveRestorePl
 	}
 	e.restored = candidate.Restored
 	maps.Copy(e.days, merged)
+	e.closed = candidate.Closed
+	e.finishCheckpoint(candidate, now)
+	e.addCheckpoint(pending)
 	e.archiveVersion++
 	return backup, nil
 }
@@ -209,11 +226,18 @@ func copyArchiveDay(date string, current *day) *day {
 	d.bySource, d.byProject, d.byModel = maps.Clone(d.bySource), maps.Clone(d.byProject), maps.Clone(d.byModel)
 	d.byEffort, d.dists, d.hours = maps.Clone(d.byEffort), maps.Clone(d.dists), maps.Clone(d.hours)
 	d.fast, d.busy, d.untimed = maps.Clone(d.fast), maps.Clone(d.busy), maps.Clone(d.untimed)
+	d.imported = maps.Clone(d.imported)
 	return &d
 }
 
 func (d *day) addArchiveSource(incoming *day, src usage.Source) {
 	d.bySource[src] = incoming.bySource[src]
+	if imported := incoming.imported[src]; imported != nil {
+		if d.imported == nil {
+			d.imported = map[usage.Source]*Agg{}
+		}
+		d.imported[src] = imported
+	}
 	d.total.add(d.bySource[src])
 	for k, a := range incoming.byModel {
 		if k.Source == src {

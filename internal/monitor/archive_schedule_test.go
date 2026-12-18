@@ -1,6 +1,7 @@
 package monitor
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -8,6 +9,33 @@ import (
 	"github.com/daemonx666/code-speed/internal/engine"
 	"github.com/daemonx666/code-speed/internal/pricing"
 )
+
+func TestArchiveNowIsRepeatableAndKeepsEveningSchedule(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)
+	path := filepath.Join(t.TempDir(), "history.json")
+	m := NewWith(engine.New(pricing.Bundled, time.Local), nil, nil)
+	m.LoadHistory(path)
+	m.SetArchiveSchedule(false, "23:55")
+	for _, when := range []time.Time{now, now.Add(time.Minute)} {
+		if err := m.ArchiveNow(when); err != nil || m.ArchiveStatus().SavedAtMs != when.UnixMilli() {
+			t.Fatalf("manual archive at %v: %+v %v", when, m.ArchiveStatus(), err)
+		}
+	}
+	reopened := NewWith(engine.New(pricing.Bundled, time.Local), nil, nil)
+	reopened.LoadHistory(path)
+	reopened.SetArchiveSchedule(true, "23:55")
+	evening := now.Add(11*time.Hour + 55*time.Minute)
+	reopened.saveArchiveIfDue(evening)
+	if reopened.ArchiveStatus().SavedAtMs != evening.UnixMilli() {
+		t.Fatalf("manual save suppressed scheduled archive: %+v", reopened.ArchiveStatus())
+	}
+	if err := os.Mkdir(path+".tmp", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.ArchiveNow(evening.Add(time.Minute)); err == nil || reopened.ArchiveStatus().SavedAtMs != evening.UnixMilli() {
+		t.Fatal("failed write advanced the last archive time")
+	}
+}
 
 func TestDailyArchiveRunsOnceAtConfiguredLocalTime(t *testing.T) {
 	loc := time.FixedZone("UTC+8", 8*60*60)

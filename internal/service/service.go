@@ -30,23 +30,24 @@ import (
 type Service struct {
 	Version string
 
-	mu            sync.Mutex
-	repriceMu     sync.Mutex
-	pricesMu      sync.Mutex
-	billsMu       sync.Mutex
-	priceReview   *pendingPriceReview
-	diagnosisMu   sync.Mutex
-	diagnosis     pricingDiagnosisCache
-	costDayMu     sync.Mutex
-	costDay       costDayCache
-	archiveReview *pendingArchiveRestore
-	icloud        *icloudsync.Client
-	icloudWake    chan struct{}
-	icloudCancel  context.CancelFunc
-	settings      settings.Settings
-	mon           *monitor.Monitor
-	cancel        context.CancelFunc
-	ready         *atomic.Bool
+	mu             sync.Mutex
+	repriceMu      sync.Mutex
+	pricesMu       sync.Mutex
+	billsMu        sync.Mutex
+	priceReview    *pendingPriceReview
+	diagnosisMu    sync.Mutex
+	diagnosis      pricingDiagnosisCache
+	costDayMu      sync.Mutex
+	costDay        costDayCache
+	archiveReview  *pendingArchiveRestore
+	archiveCleanup *pendingArchiveCleanup
+	icloud         *icloudsync.Client
+	icloudWake     chan struct{}
+	icloudCancel   context.CancelFunc
+	settings       settings.Settings
+	mon            *monitor.Monitor
+	cancel         context.CancelFunc
+	ready          *atomic.Bool
 	// SettingsError is why the settings file couldn't be read, if it couldn't
 	SettingsError error
 	// OnSettings is called after the settings change (the tray relabels)
@@ -136,6 +137,7 @@ func (s *Service) newMonitor() *monitor.Monitor {
 	m := monitor.New(engine.New(s.prices(), time.Local), func(src usage.Source) bool { return st.Enabled(src) })
 	m.LoadHistory(appdir.History())
 	m.SetArchiveSchedule(!st.Archive.Off, st.Archive.Time)
+	m.SetArchiveRetention(st.Archive.RetentionMonths)
 	return m
 }
 
@@ -357,6 +359,7 @@ func (s *Service) UpdateSettings(n settings.Settings) error {
 		}
 	} else if archiveChanged {
 		s.mon.SetArchiveSchedule(!n.Archive.Off, n.Archive.Time)
+		s.mon.SetArchiveRetention(n.Archive.RetentionMonths)
 	}
 	cb := s.OnSettings
 	s.mu.Unlock()
