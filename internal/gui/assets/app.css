@@ -633,6 +633,8 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 :root.privacy .rename { display: none; }
 .speed-title { font-size: 14px; font-weight: 600; color: var(--accent); margin-left: 8px; letter-spacing: 0; }
 
+.starting-over body { visibility: hidden; }
+
 /* --- speed against usual ---------------------------------------------------- */
 .speed-row.vs { grid-template-columns: minmax(0, 1.6fr) minmax(24px, .6fr) auto 30px 50px; gap: 6px; }
 .speed-head { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
@@ -661,8 +663,6 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 .slot select { font: inherit; font-size: 12px; min-width: 0; width: 100%; }
 .slot.off select { color: var(--muted); }
 .slot .x { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0; }
-.radio-row { display: flex; gap: 12px; font-size: 12px; }
-.radio-row label { display: flex; gap: 4px; align-items: center; }
 
 /* --- sharing ----------------------------------------------------------------- */
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -693,3 +693,12 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 .toast { position: fixed; left: 12px; right: 12px; bottom: 12px; background: #1d1d22; color: #f3f3f5; font-size: 12px; border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 50; display: flex; gap: 6px; align-items: center; justify-content: space-between; }
 .toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast .toast-link { color: #a5b4fc; flex: none; }
+
+/* --- ask.js: the page's own confirm and prompt --------------------------------- */
+.ask { width: min(320px, calc(100% - 32px)); padding: 14px; border: 1px solid var(--line); border-radius: 12px; color: var(--fg); background: var(--card); box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.ask::backdrop { background: rgba(10, 12, 20, .44); }
+.ask-text { margin: 0 0 12px; font-size: 13px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+.ask input { width: 100%; box-sizing: border-box; margin-bottom: 12px; font: inherit; color: var(--fg); background: var(--pill); border: .5px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.ask-buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.ask-buttons .btn + .btn { margin-left: 0; }
+.btn.ask-danger { background: var(--red); border-color: var(--red); color: #fff; }

@@ -120,20 +120,25 @@ func (p *Poller) client() *http.Client {
 }
 
 // readToken returns the access token from the first state.vscdb that has
-// one. A missing file or key is "not signed in", not an error.
+// one. A missing file or key is "not signed in", not an error; a file
+// that can't be read now is one.
 func (p *Poller) readToken() (string, error) {
+	var failed error
 	for _, path := range p.paths() {
 		db, _, err := sqlitedb.Open(path)
-		if err != nil {
-			continue
+		if err == nil {
+			var tok string
+			tok, err = queryToken(db)
+			db.Close()
+			if err == nil && tok != "" {
+				return tok, nil
+			}
 		}
-		tok, err := queryToken(db)
-		db.Close()
-		if err == nil && tok != "" {
-			return tok, nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, sql.ErrNoRows) {
+			failed = errors.New("cursor: the sign-in state can't be read")
 		}
 	}
-	return "", nil
+	return "", failed
 }
 
 func queryToken(db *sql.DB) (string, error) {
@@ -210,7 +215,7 @@ func (p *Poller) do(ctx context.Context, method, path, ck string, body []byte) (
 func (p *Poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup, sink source.Sink) error {
 	token, err := p.readToken()
 	if err != nil || token == "" {
-		return nil // Cursor isn't installed or signed in
+		return err // nil: Cursor isn't installed or signed in
 	}
 	ck, err := cookie(token)
 	if err != nil {
@@ -297,7 +302,9 @@ func numInt(r gjson.Result) int64 {
 // pollEvents pages POST /api/dashboard/get-filtered-usage-events
 // (CodexBar CursorUsageEventsFetcher.swift:467-485; the body takes epoch
 // milliseconds as strings). Events are upserted by key, so the newest
-// time seen is re-read next poll without double counting.
+// time seen is re-read next poll without double counting. Nothing counts
+// until every page is in: a later poll starts at the newest event, so the
+// pages one that broke off didn't reach would never be asked for again.
 func (p *Poller) pollEvents(ctx context.Context, ck string, since time.Time, sink source.Sink) error {
 	p.mu.Lock()
 	from := max(since.UnixMilli(), p.mark, 0)
@@ -305,13 +312,13 @@ func (p *Poller) pollEvents(ctx context.Context, ck string, since time.Time, sin
 
 	newest := from
 	seen := map[string]int{}
+	var all held
 	for page := 1; page <= maxPages; page++ {
 		body, _ := json.Marshal(map[string]any{
 			"page": page, "pageSize": pageSize, "startDate": strconv.FormatInt(from, 10),
 		})
 		b, err := p.do(ctx, http.MethodPost, "/api/dashboard/get-filtered-usage-events", ck, body)
 		if err != nil {
-			p.advance(newest)
 			return err
 		}
 		evs := gjson.GetBytes(b, "usageEventsDisplay").Array()
@@ -319,7 +326,7 @@ func (p *Poller) pollEvents(ctx context.Context, ck string, since time.Time, sin
 			break
 		}
 		for _, ev := range evs {
-			if ms, ok := emit(ev, from, seen, sink); ok {
+			if ms, ok := emit(ev, from, seen, &all); ok {
 				newest = max(newest, ms)
 			}
 		}
@@ -327,9 +334,20 @@ func (p *Poller) pollEvents(ctx context.Context, ck string, since time.Time, sin
 			break
 		}
 	}
+	for _, r := range all.responses {
+		sink.Response(r)
+	}
 	p.advance(newest)
 	return nil
 }
+
+// held keeps responses for later.
+type held struct {
+	source.Sink
+	responses []usage.Response
+}
+
+func (h *held) Response(r usage.Response) { h.responses = append(h.responses, r) }
 
 func (p *Poller) advance(ms int64) {
 	p.mu.Lock()

@@ -42,7 +42,7 @@ func TestHistoryKeepsClosedDaysAndSkipsThemOnReread(t *testing.T) {
 	if err := e2.LoadHistory(path); err != nil {
 		t.Fatal(err)
 	}
-	if got := e2.SeedSince(time.UnixMilli(at(14, 12))); !got.Equal(time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)) {
+	if got := e2.SeedSince(); !got.Equal(time.Date(2026, 11, 14, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("seed since %v", got)
 	}
 	e2.Response(old)
@@ -220,7 +220,7 @@ func TestUnreadableHistoryIsSetAside(t *testing.T) {
 	if _, err := os.Stat(path + ".unreadable"); err != nil {
 		t.Fatal("an unreadable history was not set aside")
 	}
-	if !e.SeedSince(time.Now()).IsZero() {
+	if !e.SeedSince().IsZero() {
 		t.Fatal("with no history the logs are read from the beginning")
 	}
 }
@@ -290,7 +290,7 @@ func TestAnAgentTurnedOnLaterIsReadFromItsOwnStart(t *testing.T) {
 	e2 := New(pricing.Bundled, time.UTC)
 	e2.SetSources([]usage.Source{usage.Codex, usage.ClaudeCode})
 	e2.LoadHistory(path)
-	if !e2.SeedSince(time.UnixMilli(at(14, 12))).IsZero() {
+	if !e2.SeedSince().IsZero() {
 		t.Fatal("a newly read agent needs the whole log")
 	}
 	e2.Response(resp("a", "/f", at(12, 9)-2000, at(12, 9), 100))

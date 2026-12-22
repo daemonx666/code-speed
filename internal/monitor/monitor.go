@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -173,6 +174,14 @@ func (m *Monitor) saveArchiveIfDue(now time.Time) {
 func (m *Monitor) LoadHistory(path string) {
 	m.HistoryPath = path
 	m.Engine.TrackOpenUsage(time.Now())
+	var polled []usage.Source
+	for _, p := range m.pollers {
+		// a poller beside log files reads limits only (Claude Code's)
+		if !m.hasFiles(p.src) {
+			polled = append(polled, p.src)
+		}
+	}
+	m.Engine.TrackReads(polled)
 	if err := m.Engine.LoadHistory(path); err != nil {
 		log.Printf("history: %v", err)
 	}
@@ -240,8 +249,19 @@ func historyStart(now time.Time) time.Time {
 // parallel, oldest first: a response copied into another file (a resumed
 // or forked session) still counts once, through the shared dedup set,
 // though which of the two files it is credited to may vary.
-func (m *Monitor) Seed(now time.Time) int {
-	count := m.seed(context.Background(), m.Engine.SeedSince(now), now)
+func (m *Monitor) Seed(now time.Time) int { return m.SeedContext(context.Background(), now) }
+
+// SeedContext is Seed, given up when ctx ends: the days it didn't get to
+// stay open for the next start.
+func (m *Monitor) SeedContext(ctx context.Context, now time.Time) int {
+	var srcs []usage.Source
+	for _, r := range m.roots {
+		srcs = append(srcs, r.Source)
+	}
+	count := m.seed(ctx, m.Engine.SeedSince(srcs...), now)
+	if ctx.Err() != nil {
+		return count
+	}
 	m.SaveHistory(now)
 	// The history's lines are garbage now. Give the memory back to the OS.
 	debug.FreeOSMemory()
@@ -326,14 +346,30 @@ queue:
 	}
 	close(work)
 	wg.Wait()
+	if ctx.Err() == nil {
+		m.Engine.MarkFilesRead(now)
+	}
 	for _, p := range m.pollers {
 		if ctx.Err() != nil {
 			break
 		}
 		p.next = now.Add(p.every)
-		m.poll(ctx, p, now, since)
+		m.poll(ctx, p, now, m.pollSince(p, since))
 	}
 	return len(found)
+}
+
+func (m *Monitor) hasFiles(src usage.Source) bool {
+	return slices.ContainsFunc(m.roots, func(r source.Root) bool { return r.Source == src })
+}
+
+// pollSince is where a poll reads from: a running monitor's agents each
+// from their own first open day, a replay's all from the same day.
+func (m *Monitor) pollSince(p *polled, since time.Time) time.Time {
+	if m.HistoryPath == "" {
+		return since
+	}
+	return m.Engine.SeedSince(p.src)
 }
 
 // follow starts or continues reading one file. Called with mu held.
@@ -358,6 +394,11 @@ func (m *Monitor) poll(ctx context.Context, p *polled, now, since time.Time) {
 	err := p.p.Poll(ctx, since, now, m.dedup, sink)
 	if ctx.Err() == nil {
 		m.recordPoll(p.src, sink, err)
+		// A poll that failed after some replies counts as read: they are
+		// kept, as the agent may prune them before it works again.
+		if err == nil || sink.usage {
+			m.Engine.MarkPolled(p.src, now)
+		}
 	}
 	if err != nil {
 		log.Printf("%s: %v", p.src, err)
@@ -385,6 +426,7 @@ func (m *Monitor) Rediscover(now time.Time) {
 	for _, f := range found {
 		m.follow(f)
 	}
+	m.Engine.MarkFilesRead(now)
 	for p, t := range m.tails {
 		if now.Sub(t.ModTime) > forgetAfter {
 			delete(m.tails, p)
@@ -414,7 +456,7 @@ func (m *Monitor) Run(ctx context.Context) {
 			for _, p := range m.pollers {
 				if !now.Before(p.next) {
 					p.next = now.Add(p.every)
-					go m.poll(ctx, p, now, m.Engine.SeedSince(now))
+					go m.poll(ctx, p, now, m.Engine.SeedSince(p.src))
 				}
 			}
 		case now := <-save.C:

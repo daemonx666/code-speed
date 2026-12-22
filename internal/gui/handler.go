@@ -60,9 +60,6 @@ var OpenPanel func()
 // to put itself in the top right corner of its screen).
 var PlaceOrb func(x, y int)
 
-// OpenDock opens the dock into its card or closes it (the app sets it).
-var OpenDock func(open bool)
-
 // liveView is what the orb polls: the live rate and today's cost, ready
 // to show.
 type liveView struct {
@@ -76,9 +73,6 @@ type liveView struct {
 	Pending int        `json:"pending,omitempty"`
 	Placed  bool       `json:"placed"`          // the orb has a remembered place
 	Title   string     `json:"title,omitempty"` // the live speed's tier, when titles are on
-	// Style and Edge: the orb is a ball or a strip on that screen edge
-	Style string `json:"style"`
-	Edge  string `json:"edge,omitempty"`
 }
 
 type livePart struct {
@@ -193,6 +187,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
+// writeSettings answers with the settings, which privacy leaves alone: the
+// page saves back what it was given, and would save the masks over them.
+func writeSettings(w http.ResponseWriter, v any) {
+	w.Header().Set(settingsAnswer, "1")
+	writeJSON(w, v)
+}
+
 // Handler serves the panel and its API:
 //
 //	GET  /api/snapshot           live speed, today, quotas, sessions
@@ -244,8 +245,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 	})
 	mux.HandleFunc("/api/live", func(w http.ResponseWriter, r *http.Request) {
 		st := s.Settings()
-		v := liveView{Ready: s.Ready(), Theme: st.Theme, Speed: "—", Cost: st.Currency.Format(0), Placed: st.Orb.Placed,
-			Style: st.Orb.Style, Edge: st.Orb.Edge}
+		v := liveView{Ready: s.Ready(), Theme: st.Theme, Speed: "—", Cost: st.Currency.Format(0), Placed: st.Orb.Placed}
 		if v.Ready {
 			snap := s.Monitor().Engine.Snapshot(time.Now().UnixMilli())
 			v.Live, v.Cost, v.Pending = snap.Live, st.Currency.Format(snap.Today.CostMicro), snap.Pending
@@ -270,12 +270,6 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			v.Cost = "" // the orb shows speed alone
 		}
 		writeJSON(w, v)
-	})
-	mux.HandleFunc("POST /api/orb/dock", func(w http.ResponseWriter, r *http.Request) {
-		if OpenDock != nil {
-			OpenDock(r.URL.Query().Get("open") == "1")
-		}
-		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/panel", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -343,15 +337,33 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		switch r.Method {
 		case http.MethodGet:
 		case http.MethodPost:
-			var st settings.Settings
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&st); err != nil {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+			if err != nil {
 				http.Error(w, "bad settings: "+err.Error(), http.StatusBadRequest)
 				return
 			}
-			// where the orb sits is the app's to keep, not the page's
-			cur := s.Settings().Orb
-			st.Orb.X, st.Orb.Y, st.Orb.Placed = cur.X, cur.Y, cur.Placed
-			if err := s.UpdateSettings(st); err != nil {
+			var bad error
+			err = s.EditSettings(func(st *settings.Settings) error {
+				var next settings.Settings
+				if r.URL.Query().Get("patch") == "1" {
+					next, bad = st.Patched(body)
+				} else {
+					bad = json.Unmarshal(body, &next)
+				}
+				if bad != nil {
+					return bad
+				}
+				// where the orb sits is the app's to keep, not the page's
+				cur := st.Orb
+				next.Orb.X, next.Orb.Y, next.Orb.Placed = cur.X, cur.Y, cur.Placed
+				*st = next
+				return nil
+			})
+			if bad != nil {
+				http.Error(w, "bad settings: "+bad.Error(), http.StatusBadRequest)
+				return
+			}
+			if err != nil {
 				http.Error(w, err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -359,7 +371,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
 			return
 		}
-		writeJSON(w, settingsOf(s))
+		writeSettings(w, settingsOf(s))
 	})
 	post := func(w http.ResponseWriter, r *http.Request, v any) bool {
 		if r.Method != http.MethodPost {
@@ -475,7 +487,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		if err != nil {
 			v.SyncErr = err.Error()
 		}
-		writeJSON(w, v)
+		writeSettings(w, v)
 	})
 	mux.HandleFunc("GET /api/prices/diagnosis", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -544,13 +556,13 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 		// it quits the app when done, so it runs on its own
 		go func() { _ = s.InstallUpdate(context.Background()) }()
 		time.Sleep(100 * time.Millisecond) // long enough to show "downloading"
-		writeJSON(w, settingsOf(s))
+		writeSettings(w, settingsOf(s))
 	})
 	mux.HandleFunc("/api/update", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			s.CheckUpdate(r.Context())
 		}
-		writeJSON(w, settingsOf(s))
+		writeSettings(w, settingsOf(s))
 	})
 	mux.HandleFunc("/api/reload", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -558,7 +570,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			return
 		}
 		s.Reload()
-		writeJSON(w, settingsOf(s))
+		writeSettings(w, settingsOf(s))
 	})
 	mux.HandleFunc("/api/locale", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

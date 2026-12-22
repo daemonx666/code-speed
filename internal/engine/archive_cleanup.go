@@ -285,7 +285,7 @@ func (e *Engine) ApplyArchiveCleanup(ctx context.Context, path string, plan *Arc
 	if err := ctx.Err(); err != nil {
 		return ArchiveCleanupResult{}, err
 	}
-	if err := writeHistory(path, candidate); err != nil {
+	if err := e.writeArchive(path, candidate); err != nil {
 		return ArchiveCleanupResult{}, err
 	}
 	for _, d := range h.Days {

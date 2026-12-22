@@ -13,10 +13,13 @@ import (
 // masker keeps each project's stand-in for as long as the app runs.
 var masker = privacy.New()
 
-// unmasked are the answers privacy leaves alone: what the settings and
-// the price editor save back, exports (the user asked for the file) and
-// the library, which shows no usage.
-var unmasked = []string{"/api/settings", "/api/prices", "/api/export", "/api/session/export", "/api/share/save", "/api/locale"}
+// settingsAnswer marks an answer that holds the settings (writeSettings).
+const settingsAnswer = "X-Settings-Answer"
+
+// unmasked are the answers privacy leaves alone: what the price editor
+// saves back, exports (the user asked for the file) and the library,
+// which shows no usage. Answers with the settings mark themselves.
+var unmasked = []string{"/api/prices", "/api/export", "/api/session/export", "/api/share/save", "/api/locale"}
 
 func maskedPath(p string) bool {
 	if !strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/api/library/") {
@@ -50,7 +53,9 @@ func withPrivacy(s *service.Service, next http.Handler) http.Handler {
 		rec := &recorder{header: http.Header{}, code: http.StatusOK}
 		next.ServeHTTP(rec, r)
 		body := rec.buf.Bytes()
-		if strings.HasPrefix(rec.header.Get("Content-Type"), "application/json") && rec.code < 300 {
+		settings := rec.header.Get(settingsAnswer) != ""
+		rec.header.Del(settingsAnswer)
+		if !settings && strings.HasPrefix(rec.header.Get("Content-Type"), "application/json") && rec.code < 300 {
 			body = masker.JSON(body, privacyOpts(st, r.Header.Get("Accept-Language")))
 			rec.header.Del("Content-Length")
 		}

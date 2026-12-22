@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"github.com/daemonx666/code-speed/internal/engine"
 	"github.com/daemonx666/code-speed/internal/plugin"
 	"github.com/daemonx666/code-speed/internal/pricing"
+	"github.com/daemonx666/code-speed/internal/privacy"
 	"github.com/daemonx666/code-speed/internal/service"
 	"github.com/daemonx666/code-speed/internal/settings"
 	"github.com/daemonx666/code-speed/internal/source"
@@ -62,6 +64,9 @@ var ErrNoTerminal = errors.New("not a terminal: use `code-speed today` or `code-
 
 func Start(version string) *service.Service {
 	s := service.New(version)
+	if st := s.Settings(); st.Privacy {
+		hideAs = st.Currency.Masked()
+	}
 	s.SeedNow()
 	s.Monitor().SaveHistory(time.Now())
 	return s
@@ -140,9 +145,7 @@ func Run(args []string, version string, gui func() error) int {
 	case "quota":
 		printQuota(out, Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli()))
 	case "json":
-		enc := json.NewEncoder(out)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli())); err != nil {
+		if err := printJSON(out, Start(version).Monitor().Engine.Snapshot(time.Now().UnixMilli())); err != nil {
 			return 1
 		}
 	case "version", "--version", "-v":
@@ -156,6 +159,36 @@ func Run(args []string, version string, gui func() error) int {
 	return 0
 }
 
+// hideAs is what amounts print as while the user has privacy mode on ("$•••");
+// "" shows them. Projects then print as masker's stand-ins.
+var (
+	hideAs string
+	masker = privacy.New()
+)
+
+func money(micro int64) string {
+	if hideAs != "" {
+		return hideAs
+	}
+	return USD(micro)
+}
+
+func printJSON(out io.Writer, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if hideAs != "" {
+		b = masker.JSON(b, privacy.Opts{Name: "Project %d", Amount: hideAs})
+	}
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, b, "", "  "); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, strings.TrimSpace(indented.String()))
+	return err
+}
+
 // Line is the one-line summary the watch command and the tray show.
 func Line(s engine.Snapshot) string {
 	parts := []string{"▸ " + Speed(s.Live)}
@@ -163,9 +196,9 @@ func Line(s engine.Snapshot) string {
 		parts[0] += " (est.)"
 	}
 	if s.LiveCostPerHour > 0 {
-		parts[0] += " ≈ " + USD(s.LiveCostPerHour) + "/h"
+		parts[0] += " ≈ " + money(s.LiveCostPerHour) + "/h"
 	}
-	parts = append(parts, "today "+Tokens(s.Today.Total())+" tok", USD(s.Today.CostMicro))
+	parts = append(parts, "today "+Tokens(s.Today.Total())+" tok", money(s.Today.CostMicro))
 	if s.Today.AvgSpeed > 0 {
 		parts = append(parts, "avg "+Speed(s.Today.AvgSpeed))
 	}
@@ -207,7 +240,7 @@ func printRows(out io.Writer, title string, rows []engine.Row) {
 	w := table(out)
 	fmt.Fprintln(w, "\tRequests\tInput\tCache hit\tOutput\tAvg speed\tCost\t")
 	for _, r := range rows {
-		cost := USD(r.CostMicro)
+		cost := money(r.CostMicro)
 		if r.Unpriced > 0 {
 			cost += fmt.Sprintf(" (+%d unpriced)", r.Unpriced)
 		}
@@ -220,7 +253,7 @@ func printRows(out io.Writer, title string, rows []engine.Row) {
 func printToday(out io.Writer, s engine.Snapshot) {
 	t := s.Today
 	fmt.Fprintf(out, "Today (%s): %s tokens · %s · %d requests · avg %s\n", t.Date, Tokens(t.Total()),
-		USD(t.CostMicro), t.Requests, Speed(t.AvgSpeed))
+		money(t.CostMicro), t.Requests, Speed(t.AvgSpeed))
 	if t.Unpriced > 0 {
 		fmt.Fprintf(out, "%d responses have no known price and are not in the cost.\n", t.Unpriced)
 	}
@@ -240,13 +273,13 @@ func printWeek(out io.Writer, s engine.Snapshot) {
 	fmt.Fprintln(w, "Date\tRequests\tTokens\tOutput\tCost\t")
 	var sum engine.DayTotal
 	for _, d := range s.Week {
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t\n", d.Date, d.Requests, Tokens(d.Tokens), Tokens(d.Output), USD(d.CostMicro))
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t\n", d.Date, d.Requests, Tokens(d.Tokens), Tokens(d.Output), money(d.CostMicro))
 		sum.Requests += d.Requests
 		sum.Tokens += d.Tokens
 		sum.Output += d.Output
 		sum.CostMicro += d.CostMicro
 	}
-	fmt.Fprintf(w, "Total\t%d\t%s\t%s\t%s\t\n", sum.Requests, Tokens(sum.Tokens), Tokens(sum.Output), USD(sum.CostMicro))
+	fmt.Fprintf(w, "Total\t%d\t%s\t%s\t%s\t\n", sum.Requests, Tokens(sum.Tokens), Tokens(sum.Output), money(sum.CostMicro))
 	w.Flush()
 }
 
@@ -273,14 +306,14 @@ func printQuota(out io.Writer, s engine.Snapshot) {
 
 func printStats(out io.Writer, v engine.PeriodView, dim string, st settings.Settings) {
 	fmt.Fprintf(out, "%s %s – %s: %s tokens · %s · %d requests · %d active days · avg %s\n", v.Period, v.From, v.To,
-		Tokens(v.Total()), USD(v.CostMicro), v.Requests, v.ActiveDays, Speed(v.AvgSpeed))
+		Tokens(v.Total()), money(v.CostMicro), v.Requests, v.ActiveDays, Speed(v.AvgSpeed))
 	w := table(out)
 	fmt.Fprintln(w, "\tRequests\tTokens\tOutput\tCost\t")
 	for _, p := range v.Series {
 		if p.Requests == 0 {
 			continue
 		}
-		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t\n", p.Label, p.Requests, Tokens(p.Tokens), Tokens(p.Output), USD(p.CostMicro))
+		fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t\n", p.Label, p.Requests, Tokens(p.Tokens), Tokens(p.Output), money(p.CostMicro))
 	}
 	w.Flush()
 	rows, title := v.BySource, "By agent"
@@ -291,6 +324,9 @@ func printStats(out io.Writer, v engine.PeriodView, dim string, st settings.Sett
 		rows, title = v.ByProject, "By project"
 		for i := range rows {
 			rows[i].Label = st.ProjectLabel(rows[i].Name)
+			if hideAs != "" {
+				rows[i].Label = masker.Project(rows[i].Name, privacy.Opts{Name: "Project %d"})
+			}
 		}
 	case "effort":
 		rows, title = v.ByEffort, "By reasoning effort"
@@ -484,7 +520,7 @@ func (p *printSink) Response(r usage.Response) {
 	cost := pricing.Bundled.ResponseCost(r)
 	price := "unpriced"
 	if cost.Known {
-		price = USD(cost.Micro)
+		price = money(cost.Micro)
 	}
 	fmt.Fprintf(p.out, "response %s: model=%s in=%d (cached %d, write %d) out=%d · %s · %s\n", r.Key, r.Model,
 		r.Input, r.CachedInput, r.CacheWrite, r.Output, speed, price)

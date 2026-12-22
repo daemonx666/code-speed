@@ -1004,7 +1004,8 @@ function renderGlobalSearchHits(hits) {
     const info = el("span", "search-hit-meta",
       [label(hit.source), t("session." + hit.role), hit.ms && clock(hit.ms, true)].filter(Boolean).join(" · "));
     const snippet = el("span", "search-hit-preview");
-    addHighlightedText(snippet, hit.before || "", hit.match, hit.after || "");
+    if (PRIVATE) snippet.textContent = t("privacy.searchHit");
+    else addHighlightedText(snippet, hit.before || "", hit.match, hit.after || "");
     result.append(heading, info, snippet);
     result.addEventListener("click", () => {
       globalSearchDialog.close();
@@ -2413,15 +2414,17 @@ function renderPlaces(sv) {
   }
 }
 
-// desired is the settings with every change made so far, saved in order:
-// two quick changes never save one over the other with a stale copy
+// desired is the settings with the changes still being saved, null when
+// there are none: the tray, the shortcuts and the orb change settings too,
+// so only what changed here is sent, and the app's answer is what holds
 let desired = null;
+let unsaved = 0;
 let saving = Promise.resolve();
 function changeSetting(patch) {
   if (!settingsView) return;
   desired = { ...(desired || settingsView.settings), ...patch };
-  const next = desired;
-  saving = saving.then(() => saveSettings(next));
+  unsaved++;
+  saving = saving.then(() => saveSettings(patch));
 }
 
 function renderSettingsExtras(sv) {
@@ -2694,9 +2697,10 @@ $("bills-file").addEventListener("change", async ({ target }) => {
 });
 
 $("bill-review-delete").addEventListener("click", async () => {
-  if (!billReport || !confirm(t("bills.deleteConfirm", { name: billReport.bill.name }))) return;
+  const bill = billReport?.bill;
+  if (!bill || !(await ask(t("bills.deleteConfirm", { name: bill.name }), { ok: t("bills.delete"), danger: true }))) return;
   try {
-    const r = await fetch("/api/bills?id=" + encodeURIComponent(billReport.bill.id), { method: "DELETE" });
+    const r = await fetch("/api/bills?id=" + encodeURIComponent(bill.id), { method: "DELETE" });
     if (!r.ok) throw new Error(await r.text());
     $("bill-review").close();
     refreshBills();
@@ -2713,7 +2717,7 @@ $("bill-review-apply").addEventListener("click", async () => {
   if (!rep?.multiplier) return;
   const from = rep.from, to = nextDay(rep.to);
   const who = rep.sources.map(label).join(", ");
-  if (!confirm(t("bills.applyConfirm", { m: rep.multiplier, from, to, who }))) return;
+  if (!(await ask(t("bills.applyConfirm", { m: rep.multiplier, from, to, who })))) return;
   try {
     const doc = await (await fetch("/api/prices", { cache: "no-store" })).json();
     doc.multipliers ||= {};
@@ -2925,15 +2929,17 @@ function applySettingsView() {
   if (openSessionId && lastDetail) renderSessionDetail(lastDetail);
 }
 
-async function saveSettings(next) {
+async function saveSettings(patch) {
   try {
-    const r = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(next) });
+    const r = await fetch("/api/settings?patch=1", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
     if (!r.ok) throw new Error(await r.text());
     settingsView = await r.json();
+    if (--unsaved === 0) desired = null;
     applySettingsView();
     $("saved").textContent = t("settings.saved");
     setTimeout(() => ($("saved").textContent = ""), 1500);
   } catch (e) {
+    unsaved--;
     desired = null;
     $("saved").textContent = String(e).replace(/^Error: /, "");
     refreshSettings();
@@ -3853,7 +3859,7 @@ $("prices-save").addEventListener("click", async () => {
 for (const fmtName of ["csv", "json"]) {
   $("export-" + fmtName).addEventListener("click", async () => {
     const st = $("export-status");
-    if (PRIVATE && !confirm(t("privacy.exportConfirm"))) return;
+    if (PRIVATE && !(await ask(t("privacy.exportConfirm"), { ok: t("share.export") }))) return;
     try {
       const r = await post("/api/export", { period: prefs.period, format: fmtName });
       st.replaceChildren(document.createTextNode(t("export.saved", { p: r.path }) + " "));
@@ -4017,6 +4023,7 @@ async function start() {
   });
   refreshAlerts();
   renderSettings();
+  restorePlace();
   tick();
   setInterval(tick, 1000);
 }

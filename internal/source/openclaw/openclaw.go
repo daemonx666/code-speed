@@ -300,8 +300,8 @@ func (p *poller) pollDB(ctx context.Context, path string, since time.Time, d *so
 		st = &dbState{wins: map[string]*winState{}}
 		p.state[path] = st
 	}
-	st.sig = sig
 	if !tables["session_windows"] || !tables["transcript_events"] {
+		st.sig = sig
 		return nil // an older schema holds no sessions
 	}
 
@@ -391,12 +391,13 @@ func (p *poller) pollDB(ctx context.Context, path string, since time.Time, d *so
 		ws.w.sink = out
 		ws.w.dedup = d
 		ws.w.setRow(r.spawnedBy, r.acp, r.harness)
-		ws.updated = r.updated
 		if err := p.readRows(ctx, tx, ec, r.id, ws, headerOnly); err != nil {
 			return err
 		}
+		ws.updated = r.updated
 		sink.Agent(ws.w.state())
 	}
+	st.sig = sig // read whole; until then the next poll tries again
 	return nil
 }
 

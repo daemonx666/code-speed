@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -46,9 +47,6 @@ const (
 	ItemUsual    = "usual"    // the busiest model against its usual speed
 
 	MaxMenuItems = 3
-
-	OrbBall = "orb"  // the round speed window
-	OrbDock = "dock" // a strip on a screen edge
 
 	NumbersMetric = "metric" // 12.3K, 4.56M, 1.2B
 	NumbersCJK    = "cjk"    // 1.23万, 4.56亿
@@ -166,13 +164,6 @@ type Orb struct {
 	X      int  `json:"x,omitempty"`
 	Y      int  `json:"y,omitempty"`
 	Placed bool `json:"placed,omitempty"`
-	// Style is OrbBall (the default) or OrbDock; a dock keeps to Edge
-	// ("left" or "right") of the display Display (its id), DockY per mille
-	// of the way down, so it keeps its place when the display changes size.
-	Style   string `json:"style,omitempty"`
-	Edge    string `json:"edge,omitempty"`
-	Display string `json:"display,omitempty"`
-	DockY   int    `json:"dockY,omitempty"`
 }
 
 // Card is a GitHub profile card's choices: its items (share.CardItems),
@@ -378,9 +369,6 @@ func (s Settings) Normalize() Settings {
 	if len(s.PrivacyShortcut) > 64 {
 		s.PrivacyShortcut = ""
 	}
-	s.Orb.Style = oneOf(s.Orb.Style, OrbBall, OrbBall, OrbDock)
-	s.Orb.Edge = oneOf(s.Orb.Edge, "right", "left", "right")
-	s.Orb.DockY = min(max(s.Orb.DockY, 0), 1000)
 	s.Card.Theme = oneOf(s.Card.Theme, "auto", "light", "dark", "auto")
 	var cardItems []string
 	for _, it := range s.Card.Items {
@@ -389,9 +377,6 @@ func (s Settings) Normalize() Settings {
 		}
 	}
 	s.Card.Items = cardItems
-	if len(s.Orb.Display) > 128 {
-		s.Orb.Display = ""
-	}
 	if len(s.MenuQuotaSource) > 64 {
 		s.MenuQuotaSource = ""
 	}
@@ -532,4 +517,30 @@ func (c Currency) Format(micro int64) string {
 		return fmt.Sprintf("%s%.0f", sym, math.Round(v))
 	}
 	return fmt.Sprintf("%s%.2f", sym, v)
+}
+
+// Patched is s with the fields a JSON object names replaced whole, the
+// others as they are.
+func (s Settings) Patched(patch []byte) (Settings, error) {
+	cur, err := json.Marshal(s)
+	if err != nil {
+		return s, err
+	}
+	var fields, changes map[string]json.RawMessage
+	if err := json.Unmarshal(cur, &fields); err != nil {
+		return s, err
+	}
+	if err := json.Unmarshal(patch, &changes); err != nil {
+		return s, err
+	}
+	maps.Copy(fields, changes)
+	merged, err := json.Marshal(fields)
+	if err != nil {
+		return s, err
+	}
+	var next Settings
+	if err := json.Unmarshal(merged, &next); err != nil {
+		return s, err
+	}
+	return next, nil
 }

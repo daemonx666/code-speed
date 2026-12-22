@@ -44,6 +44,7 @@ type Service struct {
 	icloud         *icloudsync.Client
 	icloudWake     chan struct{}
 	icloudCancel   context.CancelFunc
+	editMu         sync.Mutex // held through an EditSettings
 	settings       settings.Settings
 	mon            *monitor.Monitor
 	cancel         context.CancelFunc
@@ -149,7 +150,10 @@ func (s *Service) Start() {
 	s.cancel = cancel
 	m, ready := s.mon, s.ready
 	go func() {
-		m.Seed(time.Now())
+		m.SeedContext(ctx, time.Now())
+		if ctx.Err() != nil {
+			return // replaced or quitting; what is unread stays open
+		}
 		ready.Store(true)
 		if settings.ICloudSupported() {
 			go s.runICloud(ctx, m)
@@ -309,6 +313,19 @@ func (s *Service) Reload() {
 	if running {
 		s.Start()
 	}
+}
+
+// EditSettings changes the settings as they are now. The panel, the tray,
+// the shortcuts and the orb all save settings: each must change only its
+// own fields, never put back a copy it read earlier.
+func (s *Service) EditSettings(change func(*settings.Settings) error) error {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	st := s.Settings()
+	if err := change(&st); err != nil {
+		return err
+	}
+	return s.UpdateSettings(st)
 }
 
 // UpdateSettings saves new settings and applies them. Turning an agent on

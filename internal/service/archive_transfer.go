@@ -160,6 +160,8 @@ func (s *Service) ConfirmArchive(ctx context.Context, id string) (string, error)
 }
 
 func (s *Service) ApplyArchivePreferences(id string) error {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
 	s.mu.Lock()
 	r := s.archiveReview
 	if r == nil || r.archiveReview.ID != id || r.preferences == nil || time.Now().After(r.expires) ||

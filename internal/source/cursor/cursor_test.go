@@ -182,3 +182,44 @@ func TestRegistered(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 }
+
+// Pages that break off halfway count for nothing yet: the next poll asks
+// for all of them again instead of starting at the newest event it saw.
+func TestBrokenOffPagesAreAskedForAgain(t *testing.T) {
+	down := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/usage-summary" {
+			io.WriteString(w, `{}`)
+			return
+		}
+		var req struct {
+			Page      int    `json:"page"`
+			StartDate string `json:"startDate"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.StartDate != "1789000000000" {
+			t.Errorf("startDate = %s", req.StartDate)
+		}
+		switch {
+		case req.Page == 1: // the newest first
+			io.WriteString(w, `{"totalUsageEventsCount":1001,"usageEventsDisplay":[{"timestamp":"1790000100000","model":"gpt-5","tokenUsage":{"inputTokens":7}}]}`)
+		case down:
+			w.WriteHeader(500)
+		default:
+			io.WriteString(w, `{"totalUsageEventsCount":1001,"usageEventsDisplay":[{"timestamp":"1790000000000","model":"gpt-5","tokenUsage":{"inputTokens":9}}]}`)
+		}
+	}))
+	defer srv.Close()
+	p := &Poller{BaseURL: srv.URL, DBPaths: []string{makeDB(t, fakeJWT())}}
+	sink := sourcetest.NewSink()
+	poll := func() error {
+		return p.Poll(context.Background(), time.UnixMilli(1789000000000), time.UnixMilli(1790001000000), source.NewDedup(), sink)
+	}
+	if err := poll(); err == nil || len(sink.Responses()) != 0 {
+		t.Fatalf("broken off: %v, %d responses", err, len(sink.Responses()))
+	}
+	down = false
+	if err := poll(); err != nil || len(sink.Responses()) != 2 {
+		t.Fatalf("again: %v, %d responses, want 2", err, len(sink.Responses()))
+	}
+}

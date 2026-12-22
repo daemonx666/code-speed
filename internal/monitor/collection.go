@@ -80,11 +80,12 @@ func (m *Monitor) readTail(t *source.Tail, changed bool) {
 type pollObservation struct {
 	source.Sink
 	observed bool
+	usage    bool // some replies came
 	reads    map[string]error
 }
 
 func (p *pollObservation) Response(r usage.Response) {
-	p.observed = true
+	p.observed, p.usage = true, true
 	p.Sink.Response(r)
 }
 

@@ -56,3 +56,20 @@ func TestMaskHidesMoneyProjectsTitlesAndPaths(t *testing.T) {
 		t.Errorf("non-JSON %q", got)
 	}
 }
+
+// Message search answers with pieces of the conversation.
+func TestMaskHidesSearchHits(t *testing.T) {
+	in := `{"hits":[{"agent":"/logs/a.jsonl","source":"codex","project":"acme-web","anchor":"7","role":"user","before":"the $40 ","match":"key","after":" of acme"}],
+	  "change":{"before":{"requests":3},"after":{"requests":4}}}`
+	out := string(New().JSON([]byte(in), Opts{Name: "Project %d", Amount: "$•••"}))
+	for _, leak := range []string{"$40", `"key"`, "of acme", "acme-web"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("%q leaks: %s", leak, out)
+		}
+	}
+	for _, kept := range []string{`"anchor":"7"`, `"role":"user"`, `"before":{"requests":3}`, `"after":{"requests":4}`} {
+		if !strings.Contains(out, kept) {
+			t.Errorf("%s lost: %s", kept, out)
+		}
+	}
+}

@@ -130,6 +130,8 @@ func (m *Masker) walk(key string, v any, o Opts) any {
 	case map[string]any:
 		// engine.Session and engine.Agent: their label is the session's title
 		session := has(x, "phase") && has(x, "label") && (has(x, "agent") || has(x, "id"))
+		// service.SessionMessageHit: a piece of a message around the match
+		hit := has(x, "anchor") && has(x, "agent")
 		alert := (x["kind"] == "budget" || x["kind"] == "cost-jump") && has(x, "body")
 		// in key order: projects are numbered as first seen, so the same
 		// answer numbers them the same way every time
@@ -141,6 +143,11 @@ func (m *Masker) walk(key string, v any, o Opts) any {
 		}
 		if alert {
 			x["body"] = ""
+		}
+		if hit {
+			for _, k := range []string{"before", "match", "after"} {
+				delete(x, k)
+			}
 		}
 		return x
 	case []any:

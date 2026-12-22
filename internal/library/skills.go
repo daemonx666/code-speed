@@ -120,7 +120,7 @@ func hashDir(dir string) (string, error) {
 			return err
 		}
 		if d.IsDir() {
-			if p != dir && strings.HasPrefix(d.Name(), ".git") {
+			if p != dir && isGit(d.Name()) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -163,9 +163,17 @@ func hashDir(dir string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// copyDir copies src's tree to dst, which must not exist. Links are
-// copied as links, never followed.
-func copyDir(src, dst string) error {
+// isGit: the folders of a skill that was cloned (.git, .github). They
+// aren't part of the skill, so the library neither compares nor gives them
+// out; they are the user's, so backups hold them and updates keep them.
+func isGit(name string) bool { return strings.HasPrefix(name, ".git") }
+
+// copyDir copies a skill's tree from src to dst, which must not exist.
+// Links are copied as links, never followed.
+func copyDir(src, dst string) error { return copyTree(src, dst, false) }
+
+// copyTree is copyDir, with the skill's git folders when git is true.
+func copyTree(src, dst string, git bool) error {
 	return filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -173,7 +181,7 @@ func copyDir(src, dst string) error {
 		rel, _ := filepath.Rel(src, p)
 		to := filepath.Join(dst, rel)
 		if d.IsDir() {
-			if p != src && strings.HasPrefix(d.Name(), ".git") {
+			if p != src && !git && isGit(d.Name()) {
 				return filepath.SkipDir
 			}
 			return os.MkdirAll(to, 0o755)
@@ -184,6 +192,9 @@ func copyDir(src, dst string) error {
 				return err
 			}
 			return os.Symlink(t, to)
+		}
+		if !d.Type().IsRegular() {
+			return nil // git's file monitor leaves a socket
 		}
 		info, err := d.Info()
 		if err != nil {
@@ -208,7 +219,10 @@ func copyDir(src, dst string) error {
 
 // putDir makes dst a copy of src: copied beside it first, then swapped in,
 // so an agent never reads half a skill. src may be a link (read through).
-func putDir(src, dst string) error {
+// The git folders dst has stay, unless src (a backup) has its own.
+func putDir(src, dst string) error { return putTree(src, dst, false) }
+
+func putTree(src, dst string, git bool) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
@@ -217,7 +231,7 @@ func putDir(src, dst string) error {
 	}
 	tmp := dst + ".code-speed-new"
 	os.RemoveAll(tmp)
-	if err := copyDir(src, tmp); err != nil {
+	if err := copyTree(src, tmp, git); err != nil {
 		os.RemoveAll(tmp)
 		return err
 	}
@@ -234,7 +248,33 @@ func putDir(src, dst string) error {
 		os.RemoveAll(tmp)
 		return err
 	}
+	if !isLink(old) {
+		if err := keepGit(old, dst); err != nil {
+			return err // old stays beside it, with what couldn't be moved
+		}
+	}
 	return os.RemoveAll(old)
+}
+
+// keepGit moves the git folders of old that dst lacks into it, a nested
+// clone's too when dst still has the folder it is in.
+func keepGit(old, dst string) error {
+	err := filepath.WalkDir(old, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == old || !d.IsDir() || !isGit(d.Name()) {
+			return err
+		}
+		rel, _ := filepath.Rel(old, p)
+		if to := filepath.Join(dst, rel); isDir(filepath.Dir(to)) && !exists(to) {
+			if err := os.Rename(p, to); err != nil {
+				return err
+			}
+		}
+		return filepath.SkipDir
+	})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func isLink(p string) bool {

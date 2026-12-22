@@ -124,7 +124,7 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 	if capture {
 		h.CheckpointTime = nowMs
 	}
-	if err := writeHistory(path, h); err != nil {
+	if err := e.writeArchive(path, h); err != nil {
 		return err
 	}
 	if !maps.Equal(e.closed, h.Closed) {
@@ -135,14 +135,14 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 	return nil
 }
 
-// historyForSave seals prior days and keeps only still-open requests in
+// historyForSave seals prior days, as far as they were read, and keeps only still-open requests in
 // the checkpoint, including when a restore runs just after midnight.
 func (e *Engine) historyForSave(now time.Time, capture bool) historyFile {
 	yesterday := now.In(e.loc).AddDate(0, 0, -1).Format(time.DateOnly)
 	h := e.history(yesterday)
 	for _, src := range e.activeSources() {
-		if h.Closed[src] < yesterday {
-			h.Closed[src] = yesterday
+		if through := min(yesterday, e.readThrough(src, yesterday)); h.Closed[src] < through {
+			h.Closed[src] = through
 		}
 	}
 	h.Checkpoint = e.usageCheckpoint(h.Closed, capture, now.In(e.loc).Format(time.DateOnly))
@@ -177,13 +177,15 @@ func writeHistory(path string, value any) error {
 	return os.Rename(tmp, path)
 }
 
-// SeedSince is where reading the logs starts: the day after the earliest
-// day closed for an agent being read, or the beginning when one of them
-// has no history yet.
-func (e *Engine) SeedSince(now time.Time) time.Time {
+// SeedSince is where reading the records of srcs starts (none given: of
+// every agent being read): the day after the earliest day closed for one
+// of them, or the beginning when one has no history yet.
+func (e *Engine) SeedSince(srcs ...usage.Source) time.Time {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	srcs := e.activeSources()
+	if len(srcs) == 0 {
+		srcs = e.activeSources()
+	}
 	if len(srcs) == 0 {
 		return time.Time{}
 	}

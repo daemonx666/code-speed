@@ -1,8 +1,8 @@
 "use strict";
 
 // Specs 2–4 in the panel: speed against usual, the mode dimension and
-// concurrency; privacy mode, the custom menu bar, the orb's dock style and
-// speed titles; the year in review, the GitHub card and the activity export.
+// concurrency; privacy mode, the custom menu bar and speed titles; the
+// year in review, the GitHub card and the activity export.
 // app.js calls in here; everything shared (t, el, $, usd, changeSetting…)
 // comes from there.
 
@@ -10,18 +10,46 @@
 
 // applyPrivacy shows the panel as privacy mode is: the app's answers are
 // masked already; here amounts typed by hand, the bar and the blurring.
+let privacyKnown = false;
 function applyPrivacy(on) {
+  if (privacyKnown && on !== PRIVATE) startOver();
+  privacyKnown = true;
   PRIVATE = on;
   document.documentElement.classList.toggle("privacy", on);
   $("privacy-bar").hidden = !on;
 }
 
 // syncPrivacy catches privacy mode turned on or off from the tray or the
-// shortcut: the snapshot says so before the settings are read again.
+// shortcut: the next snapshot says so.
 function syncPrivacy(on) {
   if (on === PRIVATE) return;
   applyPrivacy(on);
-  refreshSettings(true);
+}
+
+// startOver loads the page again when privacy mode changes. What the page
+// has shown is in many places (an open conversation, search hits, dialogs,
+// tooltips, the answers it keeps): this way none of it stays on screen.
+let startingOver = false;
+async function startOver() {
+  if (startingOver) return;
+  startingOver = true;
+  const place = JSON.stringify({ y: scrollY, focus: document.activeElement?.id || "" });
+  document.documentElement.classList.add("starting-over"); // hidden at once
+  await saving;
+  try { sessionStorage.setItem("cs.place", place); } catch { /* it opens at the top */ }
+  location.reload();
+}
+
+// restorePlace puts the page back where startOver left it.
+function restorePlace() {
+  let place = null;
+  try {
+    place = JSON.parse(sessionStorage.getItem("cs.place"));
+    sessionStorage.removeItem("cs.place");
+  } catch { /* opened fresh */ }
+  if (!place || prefs.tab !== "settings") return;
+  window.scrollTo(0, place.y);
+  if (place.focus) $(place.focus)?.focus({ preventScroll: true });
 }
 
 // --- speed against usual --------------------------------------------------------
@@ -212,15 +240,12 @@ function renderMenuBarCustom(mode) {
 
 function customPreview(status) { return status?.labels?.custom ?? ""; }
 
-// --- the orb's style, titles and privacy in settings --------------------------
+// --- titles and privacy in settings --------------------------
 
 function renderFeatureSettings(st) {
   $("set-privacy").checked = !!st.privacy;
   $("set-privacy-shortcut").value = st.privacyShortcut || "";
   $("set-speed-titles").checked = !!st.speedTitles;
-  const style = (st.orb && st.orb.style) || "orb";
-  for (const r of document.querySelectorAll('input[name="orb-style"]')) r.checked = r.value === style;
-  $("orb-dock-note").hidden = style !== "dock";
   renderCardSettings(st);
 }
 
@@ -436,9 +461,6 @@ function startFeatures() {
   $("set-privacy").addEventListener("change", (e) => changeSetting({ privacy: e.target.checked }));
   $("set-privacy-shortcut").addEventListener("change", (e) => changeSetting({ privacyShortcut: e.target.value }));
   $("set-speed-titles").addEventListener("change", (e) => changeSetting({ speedTitles: e.target.checked }));
-  for (const r of document.querySelectorAll('input[name="orb-style"]')) {
-    r.addEventListener("change", () => { if (r.checked) patchNested("orb", { style: r.value }); });
-  }
   // a custom bar needs its readings before it is chosen: the app falls
   // back to the speed for one with none
   $("set-menubar").addEventListener("change", (e) => {

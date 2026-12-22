@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 
@@ -28,28 +27,26 @@ type Found struct {
 	Size    int64
 }
 
-var dayDir = regexp.MustCompile(`(?:^|/)(\d{4})/(\d{2})/(\d{2})$`)
-
 // Discover lists every .jsonl log under roots changed at or after since.
-// Codex's year/month/day folders older than since are skipped whole, so a
-// long history costs nothing to walk.
+// Only a file's own time counts: Codex appends a resumed session to the
+// file in the year/month/day folder it began in, so an old folder can
+// hold today's usage.
 func Discover(roots []Root, since time.Time) []Found {
 	return DiscoverForCollection(context.Background(), roots, since, nil)
 }
 
 // DiscoverForCollection reports each root's walk result to the monitor.
 func DiscoverForCollection(ctx context.Context, roots []Root, since time.Time, report func(Root, error)) []Found {
-	return discover(ctx, roots, since, true, report)
+	return discover(ctx, roots, since, false, report)
 }
 
-// DiscoverSessionLogs finds changed logs even when an older session was resumed.
+// DiscoverSessionLogs is the session search's walk: regular files only.
 func DiscoverSessionLogs(ctx context.Context, roots []Root, since time.Time) []Found {
-	return discover(ctx, roots, since, false, nil)
+	return discover(ctx, roots, since, true, nil)
 }
 
-func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool, report func(Root, error)) []Found {
+func discover(ctx context.Context, roots []Root, since time.Time, regularOnly bool, report func(Root, error)) []Found {
 	var out []Found
-	cutoff := since.AddDate(0, 0, -1).Format("2006/01/02")
 	for _, r := range roots {
 		var failure error
 		err := filepath.WalkDir(r.Dir, func(path string, d fs.DirEntry, err error) error {
@@ -63,15 +60,9 @@ func discover(ctx context.Context, roots []Root, since time.Time, pruneDays bool
 				return nil // keep scanning the other files
 			}
 			if d.IsDir() {
-				if pruneDays {
-					rel, _ := filepath.Rel(r.Dir, path)
-					if m := dayDir.FindStringSubmatch(filepath.ToSlash(rel)); m != nil && m[1]+"/"+m[2]+"/"+m[3] < cutoff {
-						return filepath.SkipDir
-					}
-				}
 				return nil
 			}
-			if !pruneDays && !d.Type().IsRegular() {
+			if regularOnly && !d.Type().IsRegular() {
 				return nil
 			}
 			if spec, ok := Lookup(r.Source); !ok || spec.Match == nil || !spec.Match(path) {

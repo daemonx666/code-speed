@@ -358,9 +358,9 @@ function renderFound(box, f) {
   imp.disabled = f.conflict;
   imp.addEventListener("click", () => doImport(f, ""));
   const as = el("button", "btn", t("lib.importAs"));
-  as.addEventListener("click", () => {
-    const name = prompt(t("lib.importAsPrompt", { name: f.name }), f.name + "-2");
-    if (name) doImport(f, name.trim());
+  as.addEventListener("click", async () => {
+    const name = await ask(t("lib.importAsPrompt", { name: f.name }), { input: f.name + "-2", ok: t("lib.import") });
+    if (name?.trim()) doImport(f, name.trim());
   });
   row.append(imp, as);
   if (f.path) {
@@ -494,7 +494,7 @@ function deleteButton(it) {
   del.addEventListener("click", async () => {
     const where = Object.entries(it.cells).filter(([, c]) => c.state === "on" || c.state === "update" || c.state === "remove" || c.state === "drift").map(([id]) => targetName(id));
     const msg = where.length ? t("lib.deleteConfirm", { name: it.name, list: where.join("、") }) : t("lib.deleteConfirmNone", { name: it.name });
-    if (!confirm(msg)) return;
+    if (!(await ask(msg, { ok: t("lib.delete"), danger: true }))) return;
     try {
       const r = await post("/api/library/delete", { kind: it.kind, name: it.name });
       selected = null;
@@ -557,8 +557,8 @@ function renderGrid(box, it) {
       cb.checked = on === can.length;
       cb.indeterminate = on > 0 && on < can.length;
       cb.disabled = busy;
-      cb.addEventListener("change", () => {
-        if (cb.checked && project && hasSecrets(it) && !confirm(t("lib.secretProject", { name: it.name, p: project }))) {
+      cb.addEventListener("change", async () => {
+        if (cb.checked && project && hasSecrets(it) && !(await ask(t("lib.secretProject", { name: it.name, p: project })))) {
           cb.checked = false;
           return;
         }
@@ -595,8 +595,8 @@ function targetCell(it, { x, c, can }, project, busy, wants) {
   const label = el("label");
   const cb = el("input"); cb.type = "checkbox"; cb.checked = c.want;
   cb.disabled = busy || (!can && !c.want);
-  cb.addEventListener("change", () => {
-    if (cb.checked && project && hasSecrets(it) && !confirm(t("lib.secretProject", { name: it.name, p: project }))) {
+  cb.addEventListener("change", async () => {
+    if (cb.checked && project && hasSecrets(it) && !(await ask(t("lib.secretProject", { name: it.name, p: project })))) {
       cb.checked = false;
       return;
     }
@@ -664,7 +664,7 @@ async function renderProjects() {
     const rm = el("button", "btn", t("lib.projects.remove"));
     rm.style.marginLeft = "auto";
     rm.addEventListener("click", async () => {
-      if (!confirm(t("lib.projects.removeConfirm", { p }))) return;
+      if (!(await ask(t("lib.projects.removeConfirm", { p }), { ok: t("lib.projects.remove"), danger: true }))) return;
       try { const r = await post("/api/library/project", { remove: p }); await load(); showResults(r); } catch (e) { showError(e); }
     });
     li.append(rm);
@@ -685,7 +685,7 @@ async function renderBackups() {
     const rs = el("button", "btn", t("lib.restore"));
     rs.style.marginLeft = "auto";
     rs.addEventListener("click", async () => {
-      if (!confirm(t("lib.restoreConfirm", { n: b.entries.length, t: when }))) return;
+      if (!(await ask(t("lib.restoreConfirm", { n: b.entries.length, t: when }), { ok: t("lib.restore") }))) return;
       try { await post("/api/library/restore", { id: b.id }); await load(); } catch (e) { showError(e); }
     });
     li.append(rs);

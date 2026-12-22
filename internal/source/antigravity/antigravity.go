@@ -168,6 +168,7 @@ func (p *poller) poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		}
 		return files[i].path < files[j].path
 	})
+	var firstErr error
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -188,6 +189,8 @@ func (p *poller) poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		if err != nil || res == nil {
 			if err == nil {
 				p.seen[f.path] = f.mod // not a conversation database
+			} else if firstErr == nil {
+				firstErr = err
 			}
 			continue
 		}
@@ -223,7 +226,7 @@ func (p *poller) poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		p.sent[path] = st
 		sink.Agent(st)
 	}
-	return nil
+	return firstErr
 }
 
 const maxBlob = 1 << 20

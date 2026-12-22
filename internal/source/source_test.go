@@ -210,18 +210,31 @@ func TestTailReadsAppendsAndWaitsForWholeLines(t *testing.T) {
 	}
 }
 
-func TestDiscoverSkipsOldDayFolders(t *testing.T) {
-	root := t.TempDir()
-	old := filepath.Join(root, "2020", "01", "01")
-	t0 := time.Now()
-	now := filepath.Join(root, t0.Format("2006"), t0.Format("01"), t0.Format("02"))
-	for _, d := range []string{old, now} {
-		os.MkdirAll(d, 0o755)
-		os.WriteFile(filepath.Join(d, "rollout-x.jsonl"), []byte("{}\n"), 0o600)
+// A file's own time decides, not the day folder it is in: a resumed Codex
+// session is written to the folder of the day it began.
+func TestDiscoverFindsResumedSessionsInOldDayFolders(t *testing.T) {
+	root, now := t.TempDir(), time.Now()
+	for day, mod := range map[string]time.Time{"2020/01/01": now.AddDate(-1, 0, 0), "2020/01/02": now, now.Format("2006/01/02"): now} {
+		dir := filepath.Join(root, day)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "rollout-x.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
 	}
-	got := Discover([]Root{{usage.Codex, root}}, time.Now().Add(-time.Hour))
-	if len(got) != 1 || !strings.HasPrefix(got[0].Path, now) {
-		t.Fatalf("found %+v", got)
+	found := Discover([]Root{{Source: usage.Codex, Dir: root}}, now.AddDate(0, 0, -2))
+	if len(found) != 2 {
+		t.Fatalf("found %+v, want the resumed and today's", found)
+	}
+	for _, f := range found {
+		if strings.Contains(f.Path, "2020/01/01") {
+			t.Fatalf("read an unchanged old log: %s", f.Path)
+		}
 	}
 }
 

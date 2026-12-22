@@ -268,7 +268,7 @@ func (e *Engine) ApplyReprice(ctx context.Context, plan *RepricePlan, path strin
 	for i := range plan.updates {
 		plan.updates[i].swap()
 	}
-	if err := writeHistory(path, e.history(plan.through)); err != nil {
+	if err := e.writeArchive(path, e.history(plan.through)); err != nil {
 		for i := range plan.updates {
 			plan.updates[i].swap()
 		}

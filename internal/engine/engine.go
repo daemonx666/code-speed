@@ -59,7 +59,10 @@ type Engine struct {
 	closed   map[usage.Source]string
 	restored map[usage.Source]map[string]bool // individually restored days, including gaps above closed
 	// active lists the agents being read; nil: every agent seen
-	active       []usage.Source
+	active []usage.Source
+	// reads is how far the agents' records have been read, nil when nobody
+	// tells (see TrackReads)
+	reads        *reads
 	agents       map[string]usage.AgentState
 	quotas       map[usage.Source]usage.Quota
 	quotaHistory quotaHistory

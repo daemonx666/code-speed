@@ -418,12 +418,6 @@
         <label class="field"><span data-i18n="system.login"></span><input id="set-login" type="checkbox" class="switch" role="switch"></label>
         <label class="field"><span data-i18n="orb.label"></span><input id="set-orb" type="checkbox" class="switch" role="switch" aria-describedby="orb-note"></label>
         <p id="orb-note" class="muted small" data-i18n="orb.note"></p>
-        <div class="field" id="orb-style-field"><span class="muted small" data-i18n="orb.style"></span>
-          <span class="radio-row" role="radiogroup">
-            <label><input type="radio" name="orb-style" value="orb"> <span data-i18n="orb.ball"></span></label>
-            <label><input type="radio" name="orb-style" value="dock"> <span data-i18n="orb.dock"></span></label>
-          </span></div>
-        <p id="orb-dock-note" class="muted small" data-i18n="orb.dockNote" hidden></p>
         <label class="field"><span data-i18n="system.shortcut"></span>
           <select id="set-shortcut">
             <option value="" data-i18n="system.shortcutOff"></option>
@@ -905,6 +899,7 @@
 <div id="tip" role="tooltip" hidden></div>
 <div id="loading" class="loading" hidden><div><p id="loading-text"></p><p class="muted small" data-i18n="loading.first"></p></div></div>
 <script src="i18n.js"></script>
+<script src="ask.js"></script>
 <script src="app.js"></script>
 <script src="features.js"></script>
 </body>

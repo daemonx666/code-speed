@@ -123,7 +123,7 @@ func TestForgetDropsOneAgentAndReopensItsDays(t *testing.T) {
 	if v.Requests != 1 || len(v.BySource) != 1 || v.BySource[0].Source != usage.ClaudeCode || v.Output != 50 {
 		t.Fatalf("after forget %+v", v.Agg)
 	}
-	if !e2.SeedSince(time.UnixMilli(t0)).IsZero() {
+	if !e2.SeedSince().IsZero() {
 		t.Fatal("codex's days not reopened")
 	}
 	// rereading its log counts it once again

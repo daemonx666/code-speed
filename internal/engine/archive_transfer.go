@@ -206,7 +206,7 @@ func (e *Engine) ApplyArchiveRestore(ctx context.Context, plan *ArchiveRestorePl
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
-	if err := writeHistory(path, candidate); err != nil {
+	if err := e.writeArchive(path, candidate); err != nil {
 		return "", err
 	}
 	e.restored = candidate.Restored

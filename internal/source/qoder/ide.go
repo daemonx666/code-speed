@@ -172,7 +172,7 @@ func (d *database) ensure(ctx context.Context) (ok bool, err error) {
 	if d.db == nil {
 		db, imm, err := sqlitedb.Open(d.path)
 		if err != nil {
-			return false, nil // locked, not a database: try again next time
+			return false, err // locked, not a database: try again next time
 		}
 		d.db, d.immutable, d.fi = db, imm, lst
 		msg, err1 := columns(ctx, db, "chat_message")

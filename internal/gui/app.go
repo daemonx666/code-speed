@@ -53,9 +53,7 @@ var menuText = map[string][5]string{
 
 // togglePrivacy turns privacy mode on or off and saves it.
 func togglePrivacy(svc *service.Service) {
-	st := svc.Settings()
-	st.Privacy = !st.Privacy
-	if err := svc.UpdateSettings(st); err != nil {
+	if err := svc.EditSettings(func(st *settings.Settings) error { st.Privacy = !st.Privacy; return nil }); err != nil {
 		log.Println("privacy:", err)
 	}
 }
@@ -204,20 +202,19 @@ func Run(version string) error {
 	OpenPanel = func() { application.InvokeAsync(tray.ShowWindow) }
 	ob := newOrb(app, svc)
 	PlaceOrb = ob.place
-	OpenDock = ob.openDock
 	// WebView2's failed processes are mended, not left white (Windows)
 	md := newMender(app)
 	md.watch(panel)
 	md.watch(ob.win)
 	md.redrawOnWake()
 	orbItem = menu.AddCheckbox(t[2], svc.Settings().Orb.On).OnClick(func(*application.Context) {
-		st := svc.Settings()
-		st.Orb.On = !st.Orb.On
-		if err := svc.UpdateSettings(st); err != nil {
-			log.Println("orb:", err)
-		}
+		go func() {
+			if err := svc.EditSettings(func(st *settings.Settings) error { st.Orb.On = !st.Orb.On; return nil }); err != nil {
+				log.Println("orb:", err)
+			}
+		}()
 	})
-	privItem = menu.AddCheckbox(t[4], svc.Settings().Privacy).OnClick(func(*application.Context) { togglePrivacy(svc) })
+	privItem = menu.AddCheckbox(t[4], svc.Settings().Privacy).OnClick(func(*application.Context) { go togglePrivacy(svc) })
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
 		ob.apply(svc.Settings().Orb)
 	})

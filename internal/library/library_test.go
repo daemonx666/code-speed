@@ -423,3 +423,56 @@ func TestApplyLimitedToAnItem(t *testing.T) {
 		t.Fatalf("results %+v", res)
 	}
 }
+
+// A skill the user cloned keeps its git folders: an update leaves them in
+// place, and taking the skill out can be undone with them.
+func TestSkillsKeepTheirGitFolders(t *testing.T) {
+	m, home := testManager(t)
+	skill := filepath.Join(home, ".claude", "skills", "pdf")
+	write(t, filepath.Join(skill, "SKILL.md"), "---\nname: pdf\n---\nUse it.\n")
+	write(t, filepath.Join(skill, ".git", "HEAD"), "ref: refs/heads/mine\n")
+	write(t, filepath.Join(skill, ".git", "objects", "ab", "cd"), "commit")
+	write(t, filepath.Join(skill, ".github", "workflows", "ci.yml"), "on: push\n")
+	write(t, filepath.Join(skill, "vendor", "x.py"), "print(1)\n")
+	write(t, filepath.Join(skill, "vendor", ".git", "HEAD"), "nested\n")
+	if err := os.Chmod(filepath.Join(skill, ".git", "objects", "ab", "cd"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	whole := func(when string) {
+		t.Helper()
+		for f, want := range map[string]string{".git/HEAD": "ref: refs/heads/mine\n", ".git/objects/ab/cd": "commit", ".github/workflows/ci.yml": "on: push\n", "vendor/.git/HEAD": "nested\n"} {
+			if b, err := os.ReadFile(filepath.Join(skill, f)); err != nil || string(b) != want {
+				t.Fatalf("%s: %s is %q (%v)", when, f, b, err)
+			}
+		}
+	}
+	if err := m.Import(nil); err != nil {
+		t.Fatal(err)
+	}
+	if exists(filepath.Join(home, "code-speed", "library", "skills", "pdf", ".git")) {
+		t.Fatal("the library took the git folder")
+	}
+
+	// the library's copy changed: the update brings it, the clone stays
+	write(t, filepath.Join(home, "code-speed", "library", "skills", "pdf", "SKILL.md"), "---\nname: pdf\n---\nBetter.\n")
+	if res, err := m.Apply(ApplyOptions{}); err != nil || !strings.Contains(read(t, filepath.Join(skill, "SKILL.md")), "Better") {
+		t.Fatalf("not updated: %+v %v", res, err)
+	}
+	whole("after an update")
+
+	// unticked it goes, and its backup brings all of it back
+	if err := m.SetAgents(KindSkill, "pdf", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Apply(ApplyOptions{}); err != nil || exists(skill) {
+		t.Fatalf("still there (%v)", err)
+	}
+	bs, _ := m.Backups()
+	if err := m.Restore(bs[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	whole("after a restore")
+	if !strings.Contains(read(t, filepath.Join(skill, "SKILL.md")), "Better") {
+		t.Fatal("the skill itself wasn't restored")
+	}
+}

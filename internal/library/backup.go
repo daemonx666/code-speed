@@ -80,7 +80,7 @@ func (b *backup) save(path string) error {
 			if real, err := filepath.EvalSymlinks(path); err == nil {
 				src = real
 			}
-			err = copyDir(src, to)
+			err = copyTree(src, to, true)
 		} else {
 			err = copyFile(path, to)
 		}
@@ -191,7 +191,7 @@ func restoreBackup(root, id string, now time.Time) error {
 		}
 		from := filepath.Join(dir, e.Saved)
 		if e.Dir {
-			err = putDir(from, e.Path)
+			err = putTree(from, e.Path, true)
 		} else {
 			err = putFile(from, e.Path)
 		}
