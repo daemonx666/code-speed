@@ -94,7 +94,7 @@ func TestPrivacyNeverMasksTheSettings(t *testing.T) {
 	st := svc.Settings()
 	st.Privacy = true
 	st.Subscriptions = map[usage.Source]float64{usage.ClaudeCode: 200}
-	st.Paths = map[usage.Source][]string{usage.Codex: {"/logs/more"}}
+	st.Paths = map[usage.Source][]string{usage.Codex: {t.TempDir()}} // absolute on Windows too
 	st.Alerts.CostJumpUSD = 25
 	if err := svc.UpdateSettings(st); err != nil {
 		t.Fatal(err)
