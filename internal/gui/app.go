@@ -354,8 +354,8 @@ func Run(version string) error {
 			}
 		}
 	}()
-	// the price table: a minute after start, then daily (checked hourly),
-	// when the user allowed it
+	// the price table, at its times of day, when the user allowed it; the
+	// first look a minute after start makes up for one missed
 	go func() {
 		wait := time.Minute
 		for {
@@ -364,7 +364,7 @@ func Run(version string) error {
 				return
 			case <-time.After(wait):
 			}
-			wait = time.Hour
+			wait = 30 * time.Second
 			if svc.Settings().PriceSync && svc.PriceSyncDue(time.Now()) {
 				if _, err := svc.SyncPrices(ctx, false); err != nil {
 					log.Println("prices:", err)

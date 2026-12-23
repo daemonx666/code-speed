@@ -1,8 +1,8 @@
+# Run by hand only: the app fetches the price table itself, so a new table
+# needs no release of its own. This one updates the built-in copy.
 name: Sync pricing and release
 
 on:
-  schedule:
-    - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -72,8 +72,7 @@ jobs:
 
   push:
     needs: [check, ci]
-    # Keep scheduled checks available while pausing pushes and releases.
-    if: needs.ci.result == 'success' && vars.PRICE_RELEASE_ENABLED == 'true' && (github.event_name == 'schedule' || inputs.publish)
+    if: needs.ci.result == 'success' && vars.PRICE_RELEASE_ENABLED == 'true' && inputs.publish
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     permissions:

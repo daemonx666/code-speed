@@ -95,7 +95,7 @@ type Settings struct {
 	// UpdateCheck asks GitHub once a day whether a newer release exists.
 	// Off by default: it is a network request.
 	UpdateCheck bool `json:"updateCheck,omitempty"`
-	// PriceSync fetches a newer price table once a day (Agent Speed's,
+	// PriceSync fetches a newer price table three times a day (Agent Speed's,
 	// from GitHub). Off by default: it is a network request.
 	PriceSync bool `json:"priceSync,omitempty"`
 

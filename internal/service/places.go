@@ -112,6 +112,9 @@ func (s *Service) SyncPrices(ctx context.Context, force bool) (bool, error) {
 	}
 	s.pricesMu.Lock()
 	defer s.pricesMu.Unlock()
+	if !force && !s.PriceSyncDue(time.Now()) {
+		return false, nil // done while this waited
+	}
 	changed, err := synced().Sync(ctx, syncClient, time.Now())
 	if changed {
 		s.Reload()
@@ -140,12 +143,26 @@ func (s *Service) BindPrice(binding pricing.Binding) error {
 	return s.saveCustomPrices(custom)
 }
 
-// PriceSyncDue reports whether a daily sync is due: a day since the last
-// success, or an hour since a failed attempt.
-func (s *Service) PriceSyncDue(now time.Time) bool {
-	st := synced().State()
-	if st.LastAttemptMs > st.LastSuccessMs && now.UnixMilli()-st.LastAttemptMs < int64(time.Hour/time.Millisecond) {
-		return false
+// priceSyncAt are the times of day, local, the price table is fetched at.
+var priceSyncAt = [...]struct{ hour, minute int }{{9, 30}, {12, 30}, {19, 0}}
+
+// priceSyncDue reports whether a fetch time has passed since the last
+// attempt. A failed attempt counts: the next is at the next time. One the
+// app was closed or the computer asleep for is made up for once.
+func priceSyncDue(lastAttempt, now time.Time) bool {
+	y, m, d := now.Date()
+	last := priceSyncAt[len(priceSyncAt)-1]
+	latest := time.Date(y, m, d-1, last.hour, last.minute, 0, 0, now.Location())
+	for _, at := range priceSyncAt {
+		if t := time.Date(y, m, d, at.hour, at.minute, 0, 0, now.Location()); !t.After(now) {
+			latest = t
+		}
 	}
-	return now.UnixMilli()-st.LastSuccessMs >= int64(24*time.Hour/time.Millisecond)
+	// an attempt in the future was made under a wrong clock
+	return lastAttempt.Before(latest) || lastAttempt.After(now)
+}
+
+// PriceSyncDue is priceSyncDue for the last fetch kept on disk.
+func (s *Service) PriceSyncDue(now time.Time) bool {
+	return priceSyncDue(time.UnixMilli(synced().State().LastAttemptMs), now)
 }

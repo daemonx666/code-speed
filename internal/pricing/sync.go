@@ -145,6 +145,7 @@ func (s Synced) Current(now time.Time) *Table {
 func (s Synced) Sync(ctx context.Context, client *http.Client, now time.Time) (bool, error) {
 	st := s.State()
 	st.LastAttemptMs = now.UnixMilli()
+	_ = s.saveState(st) // first: an attempt counts however it ends
 	current := s.Current(now).Version
 	var errs []error
 	for _, u := range SyncURLs {
