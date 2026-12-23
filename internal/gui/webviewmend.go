@@ -6,6 +6,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,11 +22,11 @@ import (
 // onProcessFailed does nothing. Ported from magpie (github.com/yetone/magpie,
 // MIT, internal/gui/webviewmend_app.go).
 type mender struct {
-	app     *application.App
-	windows []*application.WebviewWindow
+	app *application.App
 
-	mu   sync.Mutex
-	last map[*application.WebviewWindow]time.Time // each window's last reload
+	mu      sync.Mutex
+	windows []*application.WebviewWindow
+	last    map[*application.WebviewWindow]time.Time // each window's last reload
 	// restarted is when the copy before this one asked for this one (zero:
 	// it didn't); restarting is set once a restart is under way
 	restarted  time.Time
@@ -44,7 +45,9 @@ func newMender(app *application.App) *mender {
 // its WebView2 is made. A window made hidden (the panel, the orb) loads its
 // page all the same.
 func (m *mender) watch(w *application.WebviewWindow) {
+	m.mu.Lock()
 	m.windows = append(m.windows, w)
+	m.mu.Unlock()
 	var once sync.Once
 	w.OnWindowEvent(events.Windows.WebViewNavigationCompleted, func(*application.WindowEvent) {
 		once.Do(func() {
@@ -144,7 +147,10 @@ func (m *mender) redrawOnWake() {
 	}
 	m.app.Event.OnApplicationEvent(events.Common.SystemDidWake, func(*application.ApplicationEvent) {
 		application.InvokeAsync(func() {
-			for _, w := range m.windows {
+			m.mu.Lock()
+			windows := slices.Clone(m.windows)
+			m.mu.Unlock()
+			for _, w := range windows {
 				if windowOpen(w) {
 					log.Printf("webview (%s window): the computer woke; drawing it again", w.Name())
 					redrawShown(w)

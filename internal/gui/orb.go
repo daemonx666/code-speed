@@ -25,7 +25,8 @@ const (
 type orb struct {
 	app  *application.App
 	svc  *service.Service
-	win  *application.WebviewWindow
+	md   *mender
+	win  *application.WebviewWindow // accessed on the main thread
 	mu   sync.Mutex
 	save *time.Timer
 	// placed: it stands where it should, so its moves are the user's to
@@ -38,9 +39,12 @@ type orb struct {
 	shown bool
 }
 
-func newOrb(app *application.App, svc *service.Service) *orb {
-	o := &orb{app: app, svc: svc}
-	o.win = app.Window.NewWithOptions(application.WebviewWindowOptions{
+func newOrb(app *application.App, svc *service.Service, md *mender) *orb {
+	return &orb{app: app, svc: svc, md: md}
+}
+
+func (o *orb) createWindow() *application.WebviewWindow {
+	win := o.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:           "orb",
 		Title:          "Code Speed",
 		Width:          orbW,
@@ -70,31 +74,32 @@ func newOrb(app *application.App, svc *service.Service) *orb {
 	})
 	// see makeClear: once the window exists, and again once its page has
 	// loaded, in case loading turned the background back on
-	clear := func() { application.InvokeAsync(func() { makeClear(o.win.NativeWindow()) }) }
-	o.win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
+	clear := func() { application.InvokeAsync(func() { makeClear(win.NativeWindow()) }) }
+	win.OnWindowEvent(events.Common.WindowShow, func(*application.WindowEvent) {
 		clear()
 		time.AfterFunc(time.Second, clear)
 	})
 	// remember where the user leaves it, a moment after it stops moving
-	o.win.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
+	win.OnWindowEvent(events.Common.WindowDidMove, func(*application.WindowEvent) {
 		o.mu.Lock()
 		defer o.mu.Unlock()
 		if o.save != nil {
 			o.save.Stop()
 		}
-		o.save = time.AfterFunc(600*time.Millisecond, o.remember)
+		o.save = time.AfterFunc(600*time.Millisecond, func() { o.remember(win) })
 	})
-	return o
+	o.md.watch(win)
+	return win
 }
 
-func (o *orb) remember() {
+func (o *orb) remember(win *application.WebviewWindow) {
 	o.mu.Lock()
 	placed, shown := o.placed, o.shown
 	o.mu.Unlock()
 	if !placed || !shown {
 		return
 	}
-	x, y := o.win.Position()
+	x, y := win.Position()
 	st := o.svc.Settings()
 	if !st.Orb.On || (st.Orb.Placed && st.Orb.X == x && st.Orb.Y == y) {
 		return
@@ -108,14 +113,20 @@ func (o *orb) remember() {
 // place moves the orb to x, y (screen points from the top left of the
 // main screen, as the page computed them) and remembers it there.
 func (o *orb) place(x, y int) {
-	o.mu.Lock()
-	o.placed = true
-	o.mu.Unlock()
-	application.InvokeAsync(func() { o.win.SetPosition(x, y) })
-	time.AfterFunc(300*time.Millisecond, o.remember)
+	application.InvokeAsync(func() {
+		win := o.win
+		if win == nil {
+			return
+		}
+		o.mu.Lock()
+		o.placed = true
+		o.mu.Unlock()
+		win.SetPosition(x, y)
+		time.AfterFunc(300*time.Millisecond, func() { o.remember(win) })
+	})
 }
 
-// apply shows or hides the orb as the settings say.
+// apply creates the orb on first use and then shows or hides it.
 func (o *orb) apply(st settings.Orb) {
 	application.InvokeAsync(func() {
 		o.mu.Lock()
@@ -130,6 +141,9 @@ func (o *orb) apply(st settings.Orb) {
 		}
 		if shown {
 			return
+		}
+		if o.win == nil {
+			o.win = o.createWindow()
 		}
 		// where the user left it; the first time, the page moves it to the
 		// top right of its screen (place), which knows that screen best

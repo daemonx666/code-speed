@@ -177,22 +177,40 @@ func Run(version string) error {
 	}
 	tray.SetTooltip("Code Speed")
 
-	panel := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:            "panel",
-		Title:           "Code Speed",
-		Width:           panelW,
-		Height:          660,
-		Frameless:       true,
-		Hidden:          true,
-		AlwaysOnTop:     true,
-		DisableResize:   true,
-		HideOnEscape:    true,
-		HideOnFocusLost: true,
-		URL:             "/",
-		Windows:         application.WindowsWindow{HiddenOnTaskbar: true},
+	// WebView2's failed processes are mended (Windows), including windows
+	// that are first created after startup.
+	md := newMender(app)
+	md.redrawOnWake()
+	var panel *application.WebviewWindow // accessed on the main thread
+	ensurePanel := func() {
+		if panel != nil {
+			return
+		}
+		panel = app.Window.NewWithOptions(application.WebviewWindowOptions{
+			Name:            "panel",
+			Title:           "Code Speed",
+			Width:           panelW,
+			Height:          660,
+			Frameless:       true,
+			Hidden:          true,
+			AlwaysOnTop:     true,
+			DisableResize:   true,
+			HideOnEscape:    true,
+			HideOnFocusLost: true,
+			URL:             "/",
+			Windows:         application.WindowsWindow{HiddenOnTaskbar: true},
+		})
+		tray.AttachWindow(panel).WindowOffset(6)
+		md.watch(panel)
+	}
+	tray.OnClick(func() {
+		application.InvokeAsync(func() {
+			ensurePanel()
+			tray.ToggleWindow()
+		})
 	})
-	tray.AttachWindow(panel).WindowOffset(6)
 	showPanel = func() {
+		ensurePanel()
 		l := lookAtTray()
 		screen := app.Screen.GetPrimary()
 		if shown := l.Visible || !l.Bar && trayRoomState() != roomHidden; screen == nil || shown {
@@ -234,13 +252,8 @@ func Run(version string) error {
 	openItem = menu.Add(t[0]).OnClick(func(*application.Context) { application.InvokeAsync(showPanel) })
 	OpenPanel = func() { application.InvokeAsync(showPanel) }
 	MoveTray = moveTrayIntoSight
-	ob := newOrb(app, svc)
+	ob := newOrb(app, svc, md)
 	PlaceOrb = ob.place
-	// WebView2's failed processes are mended, not left white (Windows)
-	md := newMender(app)
-	md.watch(panel)
-	md.watch(ob.win)
-	md.redrawOnWake()
 	orbItem = menu.AddCheckbox(t[2], svc.Settings().Orb.On).OnClick(func(*application.Context) {
 		go func() {
 			if err := svc.EditSettings(func(st *settings.Settings) error { st.Orb.On = !st.Orb.On; return nil }); err != nil {
@@ -291,7 +304,7 @@ func Run(version string) error {
 		if st.Shortcut != "" {
 			if err := app.GlobalShortcut.Register(st.Shortcut, func() {
 				application.InvokeAsync(func() {
-					if panel.IsVisible() {
+					if panel != nil && panel.IsVisible() {
 						panel.Hide()
 					} else {
 						showPanel()
