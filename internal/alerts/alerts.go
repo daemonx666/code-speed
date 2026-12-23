@@ -23,7 +23,7 @@ import (
 type Alert struct {
 	Key    string       `json:"key"`
 	AtMs   int64        `json:"atMs"`
-	Kind   string       `json:"kind"` // quota, pace, expiring, budget, cost-jump, peak, slow
+	Kind   string       `json:"kind"` // quota, pace, expiring, budget, cost-jump, peak, slow, tray
 	Source usage.Source `json:"source,omitempty"`
 	Title  string       `json:"title"`
 	Body   string       `json:"body"`
@@ -257,6 +257,24 @@ func (c *Checker) Check(s engine.Snapshot, st settings.Settings, lang string) []
 	return out
 }
 
+// TrayHiddenKey is the menu bar icon's alert.
+const TrayHiddenKey = "tray-hidden"
+
+// TrayHidden says the menu bar has no room for the icon, once in keepFor.
+func (c *Checker) TrayHidden(nowMs int64, lang string) []Alert {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if at, done := c.fired[TrayHiddenKey]; done && nowMs-at <= keepFor.Milliseconds() {
+		return nil
+	}
+	w := words(lang)
+	a := Alert{Key: TrayHiddenKey, AtMs: nowMs, Kind: "tray", Title: w.trayTitle, Body: w.trayBody}
+	c.fired[a.Key] = nowMs
+	c.recent = append([]Alert{a}, c.recent[:min(len(c.recent), 19)]...)
+	c.save(nowMs)
+	return []Alert{a}
+}
+
 // expiringWithin is how close to its reset a long window's unused share
 // is worth a reminder.
 const expiringWithin = 24 * 60 * 60_000
@@ -287,6 +305,7 @@ type lang struct {
 	slowTitle, slowBody                     string
 	slowFirstTitle, slowFirstBody           string
 	costJumpTitle, costJumpBody             string
+	trayTitle, trayBody                     string
 	fiveHour, sevenDay, month               string
 	minutes, hours, days                    string
 	zh                                      bool
@@ -303,6 +322,7 @@ func words(l string) lang {
 			peakTitle: "新的速度纪录：%.0f tok/s", peakBody: "今日之前最高 %.0f tok/s",
 			slowTitle: "%s 最近 1 小时比平时慢 %.0f%%", slowBody: "中位 %.0f tok/s，平时 %.0f tok/s（%d 次回复）",
 			slowFirstTitle: "%s 最近 1 小时首 token 明显变慢", slowFirstBody: "中位 %.1f 秒，平时 %.1f 秒",
+			trayTitle: "Code Speed 的菜单栏图标被挡住了", trayBody: "菜单栏放不下了。点这里可以把图标移到看得见的位置；再次打开 App 也能显示面板。",
 			fiveHour: "5 小时", sevenDay: "每周", month: "每月", minutes: "%d 分钟", hours: "%d 小时 %d 分", days: "%d 天 %d 小时", zh: true,
 		}
 	}
@@ -315,6 +335,7 @@ func words(l string) lang {
 		peakTitle: "New speed record: %.0f tok/s", peakBody: "Today's best before was %.0f tok/s",
 		slowTitle: "%s: %.0f%% slower than usual this past hour", slowBody: "Median %.0f tok/s, usually %.0f tok/s (%d replies)",
 		slowFirstTitle: "%s: first content much slower this past hour", slowFirstBody: "Median %.1fs, usually %.1fs",
+		trayTitle: "Code Speed's menu bar icon is hidden", trayBody: "The menu bar is full. Click here to move the icon into sight; opening the app again shows the panel too.",
 		fiveHour: "5-hour", sevenDay: "weekly", month: "monthly", minutes: "%d min", hours: "%dh %dm", days: "%dd %dh",
 	}
 }

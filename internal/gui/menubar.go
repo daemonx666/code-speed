@@ -32,6 +32,9 @@ type trayStatus struct {
 	QuotaBySource map[usage.Source]string `json:"quotaBySource"`
 	QuotaFallback string                  `json:"quotaFallback"`
 	Tightest      *trayQuota              `json:"tightest,omitempty"`
+	// Room: the icon is shown without its text ("short") or not at all
+	// ("hidden"), for want of room in the menu bar (trayRoom)
+	Room string `json:"room,omitempty"`
 }
 
 func tighterQuota(a, b *trayQuota) bool {

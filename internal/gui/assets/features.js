@@ -238,6 +238,39 @@ function renderMenuBarCustom(mode) {
   $("menubar-add").hidden = items.length >= MAX_MENU_ITEMS;
 }
 
+// renderMenuBarRoom says when macOS has no room for the icon's text, or
+// for the icon.
+function renderMenuBarRoom(status) {
+  const room = status?.room || "";
+  const box = $("menubar-room");
+  box.hidden = !room;
+  if (!room) return;
+  const text = t("menubar.room." + room);
+  if (box.firstElementChild.textContent !== text) box.firstElementChild.textContent = text;
+  $("menubar-move").hidden = room !== "hidden";
+}
+
+async function moveMenuBarIcon() {
+  const b = $("menubar-move");
+  b.disabled = true;
+  try {
+    const { shown } = await post("/api/tray/move");
+    toast(t(shown ? "menubar.moved" : "menubar.notMoved"));
+  } catch (e) {
+    toast(String(e).replace(/^Error: /, ""));
+  }
+  b.disabled = false;
+}
+
+// openMenuBarLink answers the notification about the hidden icon.
+function openMenuBarLink() {
+  if (location.hash !== "#menu-bar") return;
+  history.replaceState(null, "", location.pathname + location.search);
+  showTab("settings");
+  showSettingsSection("general");
+  $("set-menubar").scrollIntoView({ block: "center" });
+}
+
 function customPreview(status) { return status?.labels?.custom ?? ""; }
 
 // --- titles and privacy in settings --------------------------
@@ -466,6 +499,8 @@ function startFeatures() {
   $("set-menubar").addEventListener("change", (e) => {
     if (e.target.value === "custom" && !(curSettings().menuItems || []).length) changeSetting({ menuItems: [{ kind: "live" }, { kind: "cost" }] });
   }, true);
+  $("menubar-move").addEventListener("click", moveMenuBarIcon);
+  window.addEventListener("hashchange", openMenuBarLink);
   $("menubar-add").addEventListener("click", () => {
     const items = curSettings().menuItems || [];
     if (items.length >= MAX_MENU_ITEMS) return;

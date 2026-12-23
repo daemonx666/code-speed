@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/daemonx666/code-speed/internal/engine"
 	"github.com/daemonx666/code-speed/internal/settings"
@@ -177,5 +178,17 @@ func TestPrivacyKeepsMoneyOutOfNotifications(t *testing.T) {
 	got := New("").Check(s, st, "en")
 	if keys(got) != "budget" || got[0].Body != "" || strings.Contains(got[0].Title, "$") {
 		t.Fatalf("budget in privacy mode: %+v", got)
+	}
+}
+
+func TestTrayHiddenIsToldOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "alerts.json")
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC).UnixMilli()
+	if a := New(path).TrayHidden(now, "zh-CN"); len(a) != 1 || a[0].Key != TrayHiddenKey || a[0].Body == "" {
+		t.Fatalf("first: %+v", a)
+	}
+	// not again after a restart, nor the next day
+	if a := New(path).TrayHidden(now+24*3600_000, "en"); len(a) != 0 {
+		t.Fatalf("again: %+v", a)
 	}
 }

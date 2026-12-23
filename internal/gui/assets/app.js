@@ -2231,6 +2231,7 @@ function renderMenuBarPreview() {
   select.value = selected;
   $("menubar-source-field").hidden = mode !== "quota";
   renderMenuBarCustom(mode, status);
+  renderMenuBarRoom(status);
   const preview = $("menubar-preview");
   const text = curSettings().privacy ? "" : mode === "custom" ? customPreview(status) : mode === "quota" && selected ? status?.quotaBySource?.[selected] ?? status?.quotaFallback : status?.labels?.[mode];
   const value = text ?? (mode === "icon" ? "" : t("menubar.noPreview"));
@@ -4013,6 +4014,7 @@ async function start() {
   showTab(prefs.tab || "overview");
   window.addEventListener("hashchange", openCostAlertLink);
   openCostAlertLink();
+  openMenuBarLink();
   // the app may have changed settings while the panel was hidden (the
   // tray's orb item, the orb's position): read them again when shown
   document.addEventListener("visibilitychange", async () => {

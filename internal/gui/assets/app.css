@@ -655,6 +655,10 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 .conc-bars i b { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 2px 2px 0 0; }
 .conc-axis { display: flex; justify-content: space-between; font-size: 9px; color: var(--muted); margin-top: 3px; }
 
+.room-note { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 12px; line-height: 1.5; }
+.room-note[hidden] { display: none; }
+.room-note span { flex: 1; min-width: 0; }
+
 /* --- custom menu bar --------------------------------------------------------- */
 .slots { display: flex; flex-direction: column; gap: 4px; }
 .slot { display: grid; grid-template-columns: 14px minmax(0, 1fr) 20px; gap: 6px; align-items: center; font-size: 12px; background: var(--pill); border-radius: 6px; padding: 3px 6px; }
@@ -691,7 +695,7 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 .snippet code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 .toast-link { border: 0; background: none; color: var(--accent); text-decoration: underline; font: inherit; cursor: pointer; padding: 0; margin-left: 6px; }
 .toast { position: fixed; left: 12px; right: 12px; bottom: 12px; background: #1d1d22; color: #f3f3f5; font-size: 12px; border-radius: 8px; padding: 8px 10px; box-shadow: 0 6px 20px rgba(0,0,0,.25); z-index: 50; display: flex; gap: 6px; align-items: center; justify-content: space-between; }
-.toast span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast span { min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .toast .toast-link { color: #a5b4fc; flex: none; }
 
 /* --- ask.js: the page's own confirm and prompt --------------------------------- */

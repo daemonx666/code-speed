@@ -229,6 +229,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			st := s.Settings()
 			language := Lang(st, r.Header.Get("Accept-Language"))
 			v.MenuBar = new(trayStatusOf(v.Snapshot, st, language))
+			v.MenuBar.Room = trayRoomState()
 			if st.SpeedTitles && v.Snapshot.Live >= 0.5 {
 				v.Title = engine.Title(v.Snapshot.Live, language)
 			}
@@ -270,6 +271,9 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			v.Cost = "" // the orb shows speed alone
 		}
 		writeJSON(w, v)
+	})
+	mux.HandleFunc("POST /api/tray/move", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]bool{"shown": MoveTray != nil && MoveTray()})
 	})
 	mux.HandleFunc("/api/panel", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

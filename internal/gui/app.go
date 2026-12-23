@@ -6,8 +6,10 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	_ "embed"
+	"fmt"
 	"log"
 	"os"
 	"os/exec"
@@ -21,6 +23,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
+	"github.com/daemonx666/code-speed/internal/alerts"
 	"github.com/daemonx666/code-speed/internal/autostart"
 	"github.com/daemonx666/code-speed/internal/cli"
 	"github.com/daemonx666/code-speed/internal/service"
@@ -58,6 +61,8 @@ func togglePrivacy(svc *service.Service) {
 	}
 }
 
+const panelW = 400
+
 // instanceID is the single instance lock's id.
 const instanceID = "io.github.daemonx666.code-speed"
 
@@ -76,6 +81,9 @@ func Run(version string) error {
 		libItem  *application.MenuItem
 		mu       sync.Mutex
 		pageLang = os.Getenv("LANG") // until the panel tells its own
+		// showPanel opens the panel under the icon, or in the screen's
+		// corner while the icon doesn't show. Main thread.
+		showPanel func()
 	)
 	if pageLang == "" {
 		pageLang = sysLang() // Windows sets no LANG
@@ -121,8 +129,8 @@ func Run(version string) error {
 			UniqueID: instanceID,
 			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
 				application.InvokeAsync(func() {
-					if tray != nil {
-						tray.ShowWindow()
+					if showPanel != nil {
+						showPanel()
 					}
 				})
 			},
@@ -172,7 +180,7 @@ func Run(version string) error {
 	panel := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:            "panel",
 		Title:           "Code Speed",
-		Width:           400,
+		Width:           panelW,
 		Height:          660,
 		Frameless:       true,
 		Hidden:          true,
@@ -184,22 +192,48 @@ func Run(version string) error {
 		Windows:         application.WindowsWindow{HiddenOnTaskbar: true},
 	})
 	tray.AttachWindow(panel).WindowOffset(6)
+	showPanel = func() {
+		l := lookAtTray()
+		screen := app.Screen.GetPrimary()
+		if screen == nil || trayRoomState() != roomHidden && (!l.Bar || l.Visible) {
+			tray.ShowWindow()
+			return
+		}
+		a := screen.WorkArea
+		panel.SetPosition(a.X+a.Width-panelW-8, a.Y+6)
+		panel.Show().Focus()
+	}
+	// the app opened again (Finder, Launchpad, Spotlight): Wails would show
+	// every window, the orb and the library too
+	app.Event.RegisterApplicationEventHook(events.Mac.ApplicationShouldHandleReopen, func(e *application.ApplicationEvent) {
+		e.Cancel()
+		application.InvokeAsync(showPanel)
+	})
 	ns.OnNotificationResponse(func(result notifications.NotificationResult) {
 		r := result.Response
-		if result.Error != nil || r.ActionIdentifier != notifications.DefaultActionIdentifier ||
-			!strings.HasPrefix(r.ID, "cost-jump:") {
+		if result.Error != nil || r.ActionIdentifier != notifications.DefaultActionIdentifier {
+			return
+		}
+		hash := ""
+		switch {
+		case strings.HasPrefix(r.ID, "cost-jump:"):
+			hash = "cost-jump"
+		case r.ID == alerts.TrayHiddenKey:
+			hash = "menu-bar"
+		default:
 			return
 		}
 		application.InvokeAsync(func() {
-			tray.ShowWindow()
-			panel.ExecJS("location.hash = 'cost-jump'")
+			showPanel()
+			panel.ExecJS("location.hash = '" + hash + "'")
 		})
 	})
 
 	t := menuText[Lang(svc.Settings(), pageLang)]
 	menu := app.NewMenu()
-	openItem = menu.Add(t[0]).OnClick(func(*application.Context) { tray.ShowWindow() })
-	OpenPanel = func() { application.InvokeAsync(tray.ShowWindow) }
+	openItem = menu.Add(t[0]).OnClick(func(*application.Context) { application.InvokeAsync(showPanel) })
+	OpenPanel = func() { application.InvokeAsync(showPanel) }
+	MoveTray = moveTrayIntoSight
 	ob := newOrb(app, svc)
 	PlaceOrb = ob.place
 	// WebView2's failed processes are mended, not left white (Windows)
@@ -255,7 +289,15 @@ func Run(version string) error {
 		}
 		shortcut = ""
 		if st.Shortcut != "" {
-			if err := app.GlobalShortcut.Register(st.Shortcut, func() { tray.ToggleWindow() }); err != nil {
+			if err := app.GlobalShortcut.Register(st.Shortcut, func() {
+				application.InvokeAsync(func() {
+					if panel.IsVisible() {
+						panel.Hide()
+					} else {
+						showPanel()
+					}
+				})
+			}); err != nil {
 				log.Println("shortcut:", err)
 				return
 			}
@@ -358,6 +400,9 @@ func Run(version string) error {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		last := ""
+		var room trayRoom
+		var looked time.Time
+		chosen := ""
 		for {
 			select {
 			case <-ctx.Done():
@@ -371,6 +416,23 @@ func Run(version string) error {
 			st := svc.Settings()
 			language := lang()
 			label := trayStatusOf(s, st, language).text(st)
+			// see trayRoom: the text goes when the icon doesn't fit
+			hasText := label != ""
+			if c := fmt.Sprint(st.MenuBar, st.MenuItems, st.MenuQuotaSource); c != chosen {
+				chosen = c
+				room.again()
+			}
+			if now := time.Now(); runtime.GOOS == "darwin" && now.Sub(looked) >= 2*time.Second {
+				looked = now
+				room.see(lookAtTray(), hasText, now)
+			}
+			if state := room.state(hasText); state != trayRoomState() {
+				log.Printf("menu bar icon: %s", cmp.Or(state, "shown"))
+				trayRoomNow.Store(state)
+			}
+			if room.short {
+				label = ""
+			}
 			// SetLabel goes through the main thread; only when it changes
 			if label != last {
 				tray.SetLabel(label) // macOS only; a no-op elsewhere
@@ -388,7 +450,11 @@ func Run(version string) error {
 			mu.Lock()
 			canNotify := notifyOK
 			mu.Unlock()
-			for _, a := range svc.Alerts().Check(s, st, language) {
+			due := svc.Alerts().Check(s, st, language)
+			if canNotify && room.hidden {
+				due = append(due, svc.Alerts().TrayHidden(s.NowMs, language)...)
+			}
+			for _, a := range due {
 				if !canNotify {
 					continue // still in the panel's list
 				}
