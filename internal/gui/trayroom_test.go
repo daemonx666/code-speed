@@ -21,7 +21,7 @@ func TestTrayRoom(t *testing.T) {
 		}
 	}
 	shown := trayLook{Bar: true, Visible: true, Width: 145, Free: 40}
-	dropped := trayLook{Bar: true, Width: 145, Others: true}
+	dropped := trayLook{Bar: true, Width: 145}
 	small := trayLook{Bar: true, Visible: true, Width: 38, Free: 20}
 
 	look(shown, true, time.Minute)
@@ -38,8 +38,6 @@ func TestTrayRoom(t *testing.T) {
 	}
 	look(small, true, time.Hour)
 	expect("no room for the text", roomShort)
-	look(trayLook{Bar: true, Visible: true, Width: 38, Free: 125, Others: true}, true, time.Hour)
-	expect("others are dropped", roomShort)
 	look(trayLook{Bar: true, Visible: true, Width: 38, Free: 125}, true, 10*time.Second)
 	expect("room again", "")
 
@@ -51,16 +49,57 @@ func TestTrayRoom(t *testing.T) {
 	expect("tried again", "")
 
 	// dropped even as an icon alone
-	r.again()
+	r = trayRoom{}
 	look(dropped, true, 8*time.Second)
-	look(trayLook{Bar: true, Width: 38, Others: true}, true, 8*time.Second)
+	look(trayLook{Bar: true, Width: 38}, true, 8*time.Second)
 	expect("dropped without text", roomHidden)
 	look(small, true, 2*time.Second)
 	expect("moved into sight", roomShort)
-	r.again()
+	r = trayRoom{}
 	look(trayLook{Bar: true, Width: 38}, false, 8*time.Second)
 	expect("an icon that never had text", roomHidden)
 	if r.short {
 		t.Fatal("no text was left out")
+	}
+}
+
+// A MacBook with a display beside it: the notch hides the icon on one, the
+// other has room. Switching between them settles nothing anew.
+func TestTrayRoomIsEachDisplaysOwn(t *testing.T) {
+	now := time.Date(2026, 12, 23, 11, 0, 0, 0, time.UTC)
+	var rs trayRooms
+	at := func(l trayLook, d time.Duration) {
+		for end := now.Add(d); now.Before(end); now = now.Add(2 * time.Second) {
+			rs.see(l, true, now)
+		}
+	}
+	notch := trayLook{Bar: true, Screen: 1, Width: 145, Free: 30}
+	beside := trayLook{Bar: true, Screen: 3, Visible: true, Width: 145, Free: -1}
+	at(notch, 20*time.Second)
+	if s := rs.state(true); s != roomHidden {
+		t.Fatalf("on the notch's display: %q", s)
+	}
+	for i := range 50 {
+		at(beside, 2*time.Second)
+		if s := rs.state(true); s != "" || rs.short() {
+			t.Fatalf("switch %d, the display beside: %q", i, s)
+		}
+		at(notch, 2*time.Second)
+		if s := rs.state(true); s != roomHidden || !rs.short() {
+			t.Fatalf("switch %d, back at the notch: %q", i, s)
+		}
+	}
+	// the time spent elsewhere doesn't make a moment's drop last
+	late := beside
+	late.Visible = false
+	at(late, 2*time.Second)
+	at(notch, time.Minute)
+	at(late, 2*time.Second)
+	if rs.short() {
+		t.Fatal("a moment behind a long menu, twice")
+	}
+	at(trayLook{}, time.Minute) // full screen
+	if s := rs.state(true); s != "" {
+		t.Fatalf("full screen: %q", s)
 	}
 }

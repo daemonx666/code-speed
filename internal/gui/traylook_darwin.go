@@ -8,7 +8,8 @@ package gui
 #import <AppKit/AppKit.h>
 
 typedef struct {
-	bool bar, visible, others;
+	bool bar, visible;
+	unsigned int screen;
 	double width, free;
 	double x, right; // the icon's left edge, its screen's right one
 	double room;     // points for icons right of the notch, or half the screen
@@ -35,6 +36,7 @@ static trayInfo lookAtTray(void) {
 		if (screen.safeAreaInsets.top > 0) edge = NSMinX(screen.auxiliaryTopRightArea);
 	}
 	t.visible = (mine.occlusionState & NSWindowOcclusionStateVisible) != 0;
+	t.screen = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
 	t.width = f.size.width;
 	t.x = f.origin.x;
 	t.right = NSMaxX(screen.frame);
@@ -51,8 +53,6 @@ static trayInfo lookAtTray(void) {
 		if ([w[(id)kCGWindowIsOnscreen] boolValue]) {
 			shown++;
 			first = MIN(first, r.origin.x);
-		} else {
-			t.others = true;
 		}
 	}
 	if (list) CFRelease(list);
@@ -94,7 +94,7 @@ func trayInfo() (t C.trayInfo) {
 
 func lookAtTray() trayLook {
 	t := trayInfo()
-	return trayLook{Bar: bool(t.bar), Visible: bool(t.visible), Others: bool(t.others),
+	return trayLook{Bar: bool(t.bar), Visible: bool(t.visible), Screen: uint32(t.screen),
 		Width: float64(t.width), Free: float64(t.free)}
 }
 

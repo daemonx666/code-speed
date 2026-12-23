@@ -195,7 +195,7 @@ func Run(version string) error {
 	showPanel = func() {
 		l := lookAtTray()
 		screen := app.Screen.GetPrimary()
-		if screen == nil || trayRoomState() != roomHidden && (!l.Bar || l.Visible) {
+		if shown := l.Visible || !l.Bar && trayRoomState() != roomHidden; screen == nil || shown {
 			tray.ShowWindow()
 			return
 		}
@@ -400,7 +400,7 @@ func Run(version string) error {
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		last := ""
-		var room trayRoom
+		var room trayRooms
 		var looked time.Time
 		chosen := ""
 		for {
@@ -427,10 +427,10 @@ func Run(version string) error {
 				room.see(lookAtTray(), hasText, now)
 			}
 			if state := room.state(hasText); state != trayRoomState() {
-				log.Printf("menu bar icon: %s", cmp.Or(state, "shown"))
+				log.Printf("menu bar icon on display %d: %s", room.at, cmp.Or(state, "shown"))
 				trayRoomNow.Store(state)
 			}
-			if room.short {
+			if room.short() {
 				label = ""
 			}
 			// SetLabel goes through the main thread; only when it changes
@@ -451,7 +451,7 @@ func Run(version string) error {
 			canNotify := notifyOK
 			mu.Unlock()
 			due := svc.Alerts().Check(s, st, language)
-			if canNotify && room.hidden {
+			if canNotify && room.state(hasText) == roomHidden {
 				due = append(due, svc.Alerts().TrayHidden(s.NowMs, language)...)
 			}
 			for _, a := range due {
