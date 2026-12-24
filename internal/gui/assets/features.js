@@ -102,6 +102,57 @@ function renderModeNote(v) {
   if (!n.hidden) n.textContent = t("mode.since", { d: dayLabel(v.modeSince, { year: "numeric", month: "short", day: "numeric" }) });
 }
 
+// --- messages the user sent ----------------------------------------------------
+
+// axisEnds writes the first, middle and last label under a bar chart.
+function axisEnds(ax, labels) {
+  ax.replaceChildren(...(labels.length ? [0, Math.floor(labels.length / 2), labels.length - 1] : []).map((i) => el("span", "", labels[i])));
+}
+
+function renderMessages(v) {
+  const m = v.messages;
+  $("msg-card").hidden = !m;
+  if (!m) return;
+  $("msg-count").textContent = m.count.toLocaleString();
+  $("msg-perday").textContent = m.days ? Math.round(m.count / m.days).toLocaleString() : "—";
+  $("msg-perday").parentElement.hidden = v.period === "day";
+  $("msg-steps").textContent = m.count ? Math.round(m.requests / m.count).toLocaleString() : "—";
+
+  const pts = v.series || [];
+  const name = (p) => (v.period === "day" ? p.label + ":00" : pointLabel(p, v.period));
+  const top = Math.max(1, ...m.series);
+  $("msg-bars").replaceChildren(...m.series.map((n, i) => {
+    const bar = el("i", "solid");
+    bar.style.height = ((n / top) * 100).toFixed(1) + "%";
+    tipText(bar, `${pointTitle(pts[i], v.period)} · ${t("msg.n", { n: n.toLocaleString() })}`);
+    return bar;
+  }));
+  $("msg-bars").setAttribute("aria-label", `${t("msg.title")}: ${t("msg.n", { n: m.count.toLocaleString() })}`);
+  axisEnds($("msg-axis"), pts.map(name));
+
+  const byProject = prefs.msgBy === "project";
+  const rows = (byProject ? m.byProject : m.bySource).slice(0, 5);
+  $("msg-rows").replaceChildren(...rows.map((r) => {
+    const row = el("div", "share-row");
+    const title = el("div", "name");
+    const text = byProject ? projName(r.name) : r.name;
+    title.append(dot(r.source), el("span", "", text));
+    row.append(title, el("span", "muted", t("msg.n", { n: r.count.toLocaleString() })));
+    tipText(row, `${text}${byProject ? " · " + label(r.source) : ""}\n${t("msg.row", { n: r.count.toLocaleString(), r: r.requests.toLocaleString() })}`);
+    const bar = el("div", "bar"), fill = el("i");
+    fill.style.width = ((r.count / (m.count || 1)) * 100).toFixed(1) + "%";
+    fill.style.setProperty("--c", color(r.source));
+    bar.append(fill);
+    row.append(bar);
+    return row;
+  }));
+
+  const notes = [];
+  if (m.missing) notes.push(t(m.counting ? "msg.counting" : "msg.missing", { n: m.missing }));
+  if (m.uncounted) notes.push(t("msg.uncounted", { list: m.uncounted.map(label).join(LANG === "zh-CN" ? "、" : ", ") }));
+  $("msg-note").textContent = notes.join(" ");
+}
+
 // --- concurrency --------------------------------------------------------------
 
 let concSrc = load("concSrc") || "";
@@ -149,12 +200,7 @@ function renderConcurrency(v) {
     bars.append(i);
   }
   bars.setAttribute("aria-label", t("conc.title"));
-  const ax = $("conc-axis");
-  ax.replaceChildren();
-  if (pts.length) {
-    const name = (p) => (day ? p.label + ":00" : dayLabel(p.label, { month: "numeric", day: "numeric" }));
-    for (const p of [pts[0], pts[Math.floor(pts.length / 2)], pts[pts.length - 1]]) ax.append(el("span", "", name(p)));
-  }
+  axisEnds($("conc-axis"), pts.map((p) => (day ? p.label + ":00" : dayLabel(p.label, { month: "numeric", day: "numeric" }))));
   const notes = [t(day ? "conc.dayNote" : "conc.daysNote")];
   if (c.untimed) notes.push(t("conc.untimed", { n: c.untimed.toLocaleString() }));
   $("conc-note").textContent = notes.join(" ");
@@ -507,6 +553,7 @@ function startFeatures() {
     const next = MENU_KINDS.find((k) => !items.some((it) => it.kind === k)) || "cost";
     changeSetting({ menuItems: [...items, { kind: next }] });
   });
+  seg("msg-by", prefs.msgBy || "source", (v) => { prefs.msgBy = v; save("prefs", prefs); if (periodView) renderMessages(periodView); });
   $("conc-source").addEventListener("change", (e) => {
     concSrc = e.target.value;
     save("concSrc", concSrc);

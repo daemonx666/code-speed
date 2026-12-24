@@ -155,6 +155,7 @@ func (s *Service) Start() {
 			return // replaced or quitting; what is unread stays open
 		}
 		ready.Store(true)
+		go m.CountOldMessages(ctx)
 		if settings.ICloudSupported() {
 			go s.runICloud(ctx, m)
 		}

@@ -19,6 +19,7 @@ type codex struct {
 	sink  Sink
 
 	metaSeen       bool
+	scripted       bool // codex exec: a program's prompts
 	fileCreatedMs  int64
 	subagentOrd    int64 // -1: none
 	myAgentPath    string
@@ -209,6 +210,7 @@ func (c *codex) Line(b []byte) {
 			c.myAgentPath = "/root"
 		}
 		c.state.Subagent = p.ThreadSource == "subagent" || strings.Contains(string(p.Source), `"subagent"`)
+		c.scripted = string(p.Source) == `"exec"`
 		c.threadID = p.ID
 		c.provider = p.ModelProvider
 		c.state.LastLineMs = max(c.state.LastLineMs, ts)
@@ -224,6 +226,15 @@ func (c *codex) Line(b []byte) {
 		}
 	}
 	c.state.LastLineMs = max(c.state.LastLineMs, ts)
+	if l.Type == "response_item" && p.Type == "message" && p.Role == "user" && !c.state.Subagent && !c.scripted {
+		if payload := gjson.GetBytes(b, "payload"); codexTyped(payload) {
+			key := strings.Clone(payload.Get("id").Str)
+			if key == "" {
+				key = c.thread(&l) + ":" + strings.Clone(l.Timestamp)
+			}
+			ReportMessage(c.sink, usage.Message{Source: usage.Codex, Key: key, Project: c.state.Project, AtMs: ts})
+		}
+	}
 
 	switch {
 	case l.Type == "turn_context":

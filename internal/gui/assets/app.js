@@ -473,7 +473,9 @@ function renderOverview(s) {
   const td = s.today;
   $("t-tokens").textContent = tokens(td.input + td.output);
   $("t-cost").textContent = usd(td.costMicro);
-  $("t-req").textContent = String(td.requests);
+  $("t-req").textContent = td.requests.toLocaleString();
+  $("t-msg").textContent = td.messages == null ? "—" : td.messages.toLocaleString();
+  tipText($("t-msg").parentElement, t(td.messages == null ? "msg.unknown" : "msg.tip"));
   renderTodayUsual(s.usual);
   $("t-cache").textContent = td.input > 0 ? t("cacheHit.today", { p: hitRate(td.cachedInput, td.input) }) : "";
   const missingPrices = td.pricing.missing;
@@ -1989,6 +1991,7 @@ function renderStats() {
   const projects = (v.byProject || []).map((r) => ({ ...r, label: projName(r.name) }));
   let rows = ({ source: v.bySource, model: v.byModel, project: projects, effort: efforts, mode: modeRows(v) }[prefs.dim] || []).slice();
   renderModeNote(v);
+  renderMessages(v);
   renderConcurrency(v);
   if (dimFilter) rows = rows.filter((r) => `${r.label} ${label(r.source)}`.toLowerCase().includes(dimFilter));
   rows.sort((a, b) => {

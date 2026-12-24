@@ -60,6 +60,11 @@ type Engine struct {
 	restored map[usage.Source]map[string]bool // individually restored days, including gaps above closed
 	// active lists the agents being read; nil: every agent seen
 	active []usage.Source
+	// msgKeys are the messages counted on days still open, by key, with
+	// their day; msgsRead: the days before messages were counted were
+	// looked up in the logs (MessagesFill)
+	msgKeys  map[string]string
+	msgsRead bool
 	// reads is how far the agents' records have been read, nil when nobody
 	// tells (see TrackReads)
 	reads        *reads

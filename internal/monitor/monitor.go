@@ -268,6 +268,24 @@ func (m *Monitor) SeedContext(ctx context.Context, now time.Time) int {
 	return count
 }
 
+// CountOldMessages looks the messages of days an older version sealed up in
+// the logs that are still there. Once per history; it reads them all.
+func (m *Monitor) CountOldMessages(ctx context.Context) {
+	since, sources, ok := m.Engine.MessagesMissing()
+	if !ok {
+		return
+	}
+	now := time.Now()
+	replay := m.Engine.NewReplay(since, sources)
+	if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
+		return // quitting: the next start tries again
+	}
+	n := m.Engine.MessagesFill(replay)
+	log.Printf("messages: counted %d earlier days", n)
+	m.SaveHistory(now)
+	debug.FreeOSMemory()
+}
+
 // ReplayHistory feeds a separate engine from the same enabled inputs that
 // have archived usage, leaving the running monitor's offsets untouched.
 func (m *Monitor) ReplayHistory(ctx context.Context, e *engine.Engine, sources map[usage.Source]bool, since, now time.Time) error {

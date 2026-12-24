@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/daemonx666/code-speed/internal/usage"
@@ -30,6 +31,7 @@ type historyFile struct {
 	CheckpointTime int64                            `json:"checkpointMs,omitzero"`
 	Checkpoint     []checkpointEntry                `json:"checkpoint,omitempty"`
 	Cleanup        []archiveCleanupRange            `json:"cleanup,omitempty"`
+	MessagesRead   bool                             `json:"messagesRead,omitempty"`
 }
 
 // SetSources tells the engine which agents are being read, so the history
@@ -98,6 +100,7 @@ func (e *Engine) LoadHistory(path string) error {
 		e.closed[src] = c
 	}
 	e.restored = h.Restored
+	e.msgsRead = h.MessagesRead
 	e.cleanup = h.Cleanup
 	e.restoreCheckpoint(h)
 	return nil
@@ -132,6 +135,7 @@ func (e *Engine) saveHistory(path string, nowMs int64, capture bool) error {
 		e.closed = h.Closed
 	}
 	e.finishCheckpoint(h, now)
+	e.forgetMessageKeys()
 	return nil
 }
 
@@ -152,7 +156,7 @@ func (e *Engine) historyForSave(now time.Time, capture bool) historyFile {
 // history builds a file snapshot through the given day with e.mu held.
 func (e *Engine) history(through string) historyFile {
 	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed), Restored: e.restored,
-		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint, Cleanup: e.cleanup}
+		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint, Cleanup: e.cleanup, MessagesRead: e.msgsRead}
 	for date, d := range e.days {
 		if date <= through {
 			h.Days = append(h.Days, d)
@@ -271,7 +275,9 @@ func (e *Engine) Forget(src usage.Source) {
 		delete(d.busy, src)
 		delete(d.untimed, src)
 		delete(d.hours, src)
+		delete(d.msgs, src)
 	}
+	maps.DeleteFunc(e.msgKeys, func(key, _ string) bool { return strings.HasPrefix(key, string(src)+":") })
 	for k, en := range e.known {
 		if en.r.Source == src {
 			delete(e.known, k)

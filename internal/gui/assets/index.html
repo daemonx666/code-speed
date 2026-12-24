@@ -67,7 +67,8 @@
           <button role="radio" data-v="model" data-i18n="dim.model"></button>
         </div>
       </div>
-      <div class="totals">
+      <div class="totals four">
+        <div><b id="t-msg">—</b><span data-i18n="msg.mine"></span></div>
         <div><b id="t-tokens">—</b><span data-i18n="tokens"></span></div>
         <div><b id="t-cost">—</b><span data-i18n="cost"></span></div>
         <div><b id="t-req">—</b><span data-i18n="requests"></span></div>
@@ -211,6 +212,23 @@
       <div id="speed-rows" class="speed-rows"></div>
       <button id="speed-more" class="link small-link" type="button" hidden></button>
       <p id="speed-empty" class="muted small" hidden data-i18n="speedRank.empty"></p>
+    </div>
+
+    <div class="card" id="msg-card" hidden>
+      <div class="row between"><h2 data-i18n="msg.title"></h2>
+        <div class="seg small" id="msg-by" role="radiogroup" data-i18n-label="by.label">
+          <button role="radio" data-v="source" data-i18n="dim.source"></button>
+          <button role="radio" data-v="project" data-i18n="dim.project"></button>
+        </div></div>
+      <div class="tiles msg-tiles">
+        <div class="tile"><span data-i18n="msg.count"></span><b id="msg-count">—</b></div>
+        <div class="tile"><span data-i18n="msg.perDay"></span><b id="msg-perday">—</b></div>
+        <div class="tile"><span data-i18n="msg.steps"></span><b id="msg-steps">—</b></div>
+      </div>
+      <div id="msg-bars" class="conc-bars" role="img"></div>
+      <div id="msg-axis" class="conc-axis"></div>
+      <div id="msg-rows" class="share"></div>
+      <p id="msg-note" class="muted small"></p>
     </div>
 
     <div class="card" id="conc-card" hidden>

@@ -83,6 +83,8 @@ type PeriodView struct {
 	// this hour, the 7, 30 days or 12 months before. nil for "all".
 	Prev        *Prev            `json:"prev,omitempty"`
 	Attribution *CostAttribution `json:"attribution,omitempty"`
+	// Messages the user sent, nil when no day of the period counts them
+	Messages *Messages `json:"messages,omitempty"`
 }
 
 // Prev is the totals of the period before.
@@ -405,6 +407,9 @@ func (e *Engine) period(nowMs int64, period string, baseline *CostDayBaseline, f
 			}
 			addModels(&v.Series[i], d, modelPart)
 		}
+	}
+	if v.Messages = v.messages(days); v.Messages != nil {
+		v.Messages.Counting = v.Messages.Missing > 0 && !e.msgsRead
 	}
 	return v
 }

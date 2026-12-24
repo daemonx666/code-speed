@@ -257,6 +257,9 @@ func printToday(out io.Writer, s engine.Snapshot) {
 	if t.Unpriced > 0 {
 		fmt.Fprintf(out, "%d responses have no known price and are not in the cost.\n", t.Unpriced)
 	}
+	if t.Messages != nil && *t.Messages > 0 {
+		fmt.Fprintf(out, "You sent %d messages to Claude Code and Codex.\n", *t.Messages)
+	}
 	if s.Last != nil {
 		fmt.Fprintf(out, "Last reply: %s, %s tokens at %s (%s)\n", s.Last.Model, Tokens(s.Last.Output),
 			Speed(s.Last.Speed), s.Last.Source.Label())
@@ -343,6 +346,16 @@ func printStats(out io.Writer, v engine.PeriodView, dim string, st settings.Sett
 			}
 		}
 		printRows(out, title, rows)
+	}
+	if m := v.Messages; m != nil && m.Count > 0 {
+		fmt.Fprintf(out, "\nYou sent %d messages", m.Count)
+		for i, r := range m.BySource {
+			fmt.Fprintf(out, "%s%s %d", map[bool]string{true: " · ", false: ", "}[i == 0], r.Name, r.Count)
+		}
+		fmt.Fprintf(out, " · about %.0f requests each\n", float64(m.Requests)/float64(m.Count))
+		if m.Missing > 0 {
+			fmt.Fprintf(out, "%d earlier days couldn't be counted: their logs are gone.\n", m.Missing)
+		}
 	}
 	if c := v.Concurrency; c.BusyMin > 0 {
 		fmt.Fprintf(out, "\nGenerating %s, %s of it in parallel · at most %d at once · %.1f on average\n",

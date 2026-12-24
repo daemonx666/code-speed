@@ -130,13 +130,14 @@ type day struct {
 	// minute of the day; untimed counts the requests without a timed span
 	busy    map[usage.Source]*[1440]uint16
 	untimed map[usage.Source]int64
+	msgs    map[usage.Source]*msgDay // the messages the user sent
 }
 
 func newDay(date string) *day {
 	return &day{date: date, bySource: map[usage.Source]*Agg{}, byModel: map[modelKey]*Agg{},
 		byProject: map[projectKey]*Agg{}, byEffort: map[effortKey]*Agg{}, hours: map[usage.Source]*[24]Hour{},
 		dists: map[distKey]*Dist{}, fast: map[modelKey]*Agg{}, modeTracked: true,
-		busy: map[usage.Source]*[1440]uint16{}, untimed: map[usage.Source]int64{}}
+		busy: map[usage.Source]*[1440]uint16{}, untimed: map[usage.Source]int64{}, msgs: map[usage.Source]*msgDay{}}
 }
 
 func get[K comparable](m map[K]*Agg, k K) *Agg {
@@ -151,6 +152,9 @@ func get[K comparable](m map[K]*Agg, k K) *Agg {
 func (d *day) apply(e *entry, sign int64, loc *time.Location) {
 	d.total.apply(e, sign)
 	get(d.bySource, e.r.Source).apply(e, sign)
+	if e.r.Source.CountsMessages() {
+		d.messages(e.r.Source) // counted from here on, if none is sent
+	}
 	if e.imported {
 		if d.imported == nil {
 			d.imported = map[usage.Source]*Agg{}
@@ -222,6 +226,8 @@ type dayJSON struct {
 	Fast        []keyedAgg            `json:"fast,omitempty"`
 	FastDists   []keyedDist           `json:"fastDists,omitempty"`
 	Busy        map[usage.Source]busy `json:"busy,omitempty"`
+	// Messages the user sent; an agent used but not here wasn't counted
+	Messages map[usage.Source]*msgDay `json:"messages,omitempty"`
 }
 
 type keyedDist struct {
@@ -237,7 +243,7 @@ type keyedAgg struct {
 }
 
 func (d *day) MarshalJSON() ([]byte, error) {
-	j := dayJSON{Date: d.date, Total: d.total, Sources: d.bySource, Imported: d.imported, Hours: d.hours, Peak: d.peak}
+	j := dayJSON{Date: d.date, Total: d.total, Sources: d.bySource, Imported: d.imported, Hours: d.hours, Peak: d.peak, Messages: d.msgs}
 	for k, a := range d.byModel {
 		j.Models = append(j.Models, keyedAgg{k.Source, k.Model, *a})
 	}
@@ -323,6 +329,14 @@ func (d *day) UnmarshalJSON(b []byte) error {
 		}
 		if b.Untimed != 0 {
 			d.untimed[src] = b.Untimed
+		}
+	}
+	for src, m := range j.Messages {
+		if m != nil {
+			if m.Projects == nil {
+				m.Projects = map[string]int64{}
+			}
+			d.msgs[src] = m
 		}
 	}
 	for k, h := range j.Hours {

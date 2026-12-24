@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"slices"
 	"time"
 
@@ -73,7 +74,7 @@ func (e *Engine) writeArchive(path string, h historyFile) error {
 		h.Days = slices.Clone(h.Days)
 		for i, d := range h.Days {
 			sealed := func(src usage.Source) bool { return d.date <= h.Closed[src] || h.Restored[src][d.date] }
-			for src := range d.bySource {
+			for _, src := range slices.Concat(slices.Collect(maps.Keys(d.bySource)), slices.Collect(maps.Keys(d.msgs))) {
 				if !sealed(src) {
 					h.Days[i] = sourceDay(d, sealed)
 					break

@@ -63,7 +63,13 @@ type claudeLine struct {
 	RequestID    string `json:"requestId"`
 	Effort       string // an api-request line's params.output_config.effort
 	UUID         string `json:"uuid"`
-	Message      struct {
+	// a user line's: not the user's own words when set (isMeta,
+	// isCompactSummary), or by whom, and what it says
+	NotTyped   bool
+	Origin     string
+	Entrypoint string
+	userSays   gjson.Result // points into the line
+	Message    struct {
 		ID         string          `json:"id"`
 		Model      string          `json:"model"`
 		StopReason *string         `json:"stop_reason"`
@@ -100,6 +106,12 @@ func readClaudeLine(b []byte) (l claudeLine, ok bool) {
 			l.RequestID = strings.Clone(v.Str)
 		case "uuid":
 			l.UUID = strings.Clone(v.Str)
+		case "isMeta", "isCompactSummary":
+			l.NotTyped = l.NotTyped || v.Type == gjson.True
+		case "origin":
+			l.Origin = v.Get("kind").Str
+		case "entrypoint":
+			l.Entrypoint = v.Str
 		case "message":
 			msg = v
 		case "params":
@@ -140,6 +152,7 @@ func readClaudeLine(b []byte) (l claudeLine, ok bool) {
 			return true
 		})
 	case "user":
+		l.userSays = msg.Get("content")
 		// the marker is looked for only when the line holds it at all
 		if bytes.Contains(b, interruptedPrefix) {
 			l.Message.Content = json.RawMessage(msg.Get("content").Raw)
@@ -173,6 +186,9 @@ func (c *claude) Line(b []byte) {
 		c.effort = l.Effort
 		c.setPhase(usage.Generating, ts)
 	case "user":
+		if !c.state.Subagent && l.UUID != "" && claudeTyped(&l) {
+			ReportMessage(c.sink, usage.Message{Source: usage.ClaudeCode, Key: l.UUID, Project: c.state.Project, AtMs: ts})
+		}
 		if l.ToolEndsTurn || interrupted(l.Message.Content) {
 			c.pendingStart, c.precise = 0, false
 			c.setPhase(usage.Idle, 0)

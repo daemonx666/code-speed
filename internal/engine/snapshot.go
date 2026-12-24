@@ -96,6 +96,9 @@ type Snapshot struct {
 		BySource []Row         `json:"bySource"`
 		ByModel  []Row         `json:"byModel"`
 		Pricing  PricingCounts `json:"pricing"`
+		// Messages the user sent the agents that count them, nil when
+		// none of those was used
+		Messages *int64 `json:"messages,omitempty"`
 	} `json:"today"`
 	YesterdayCostMicro int64         `json:"-"`
 	Week               []DayTotal    `json:"week"` // oldest first, today last
@@ -167,6 +170,7 @@ func (e *Engine) Snapshot(nowMs int64) Snapshot {
 	s.Today.Pricing = e.todayPricingCounts(today)
 	s.Today.AvgSpeed = today.total.AvgSpeed()
 	s.Today.Peak = today.peak
+	s.Today.Messages = today.messagesToday()
 	s.Today.BySource = rows(today.bySource, func(k usage.Source) (string, string, usage.Source) { return string(k), k.Label(), k })
 	s.Today.ByModel = rows(today.byModel, func(k modelKey) (string, string, usage.Source) { return k.Model, k.Model, k.Source })
 
