@@ -57,6 +57,17 @@ function usdShort(micro) {
   const d = (micro / 1e6) * CUR.rate;
   return d >= 10 ? CUR.sym + Math.round(d).toLocaleString() : usd(micro);
 }
+// usdCents keeps the cents at any size, for amounts that are compared or
+// added up; signed puts a + before a rise.
+function usdCents(micro, signed = false) {
+  if (PRIVATE) return CUR.sym + "•••";
+  const d = (micro / 1e6) * CUR.rate, size = Math.abs(d);
+  const digits = CUR.code === "JPY" || CUR.code === "KRW" ? 0 : 2;
+  const least = 10 ** -digits;
+  const text = size > 0 && size < least / 2 ? "<" + CUR.sym + least
+    : CUR.sym + size.toLocaleString(LANG, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return (d < 0 ? "-" : signed && d > 0 ? "+" : "") + text;
+}
 function speed(v, unit = true) {
   if (!v || v <= 0) return "—";
   const s = v >= 100 ? v.toFixed(0) : v.toFixed(1);
@@ -1526,14 +1537,9 @@ function renderCostAttribution() {
   if (state.rendered === signature) return;
   state.rendered = signature;
 
-  const currency = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code, maximumFractionDigits: 6 });
-  const signedCurrency = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code,
-    maximumFractionDigits: 6, signDisplay: "exceptZero" });
-  const amount = (n) => n * CUR.rate / 1e6;
-  const signedMoney = (n) => signedCurrency.format(amount(n));
   const net = v?.prev ? v.costMicro - v.prev.costMicro : 0;
   const netLabel = $("cost-attribution-delta");
-  netLabel.textContent = v?.prev ? signedMoney(net) : "";
+  netLabel.textContent = v?.prev ? usdCents(net, true) : "";
   netLabel.className = net ? "delta " + (net > 0 ? "up" : "down") : "";
   const range = (p) => p.from === p.to ? p.from : p.from + " – " + p.to;
   $("cost-attribution-range").textContent = v?.prev ?
@@ -1562,7 +1568,7 @@ function renderCostAttribution() {
     clipped ||= matches.length > 5;
     content.append(el("h3", "", t(key)));
     for (const row of state.all ? matches : matches.slice(0, 5)) {
-      const item = costDriver(row, dim, (n) => currency.format(amount(n)), signedMoney);
+      const item = costDriver(row, dim);
       item.open = opened.has(item.dataset.key);
       content.append(item);
     }
@@ -1577,7 +1583,7 @@ function renderCostAttribution() {
   more.textContent = state.all ? t("table.less") : t("table.more", { n: rows.length });
 }
 
-function costDriver(row, dim, money, signedMoney) {
+function costDriver(row, dim) {
   const item = el("details", "cost-driver");
   item.dataset.key = JSON.stringify([dim, row.name, row.source]);
   const summary = el("summary");
@@ -1585,7 +1591,7 @@ function costDriver(row, dim, money, signedMoney) {
   const name = el("span", "cost-driver-name", dim === "source" ? label(row.source) : row.name || "—");
   if (dim !== "source") name.append(el("small", "", label(row.source)));
   line.append(name, el("strong", "cost-driver-value delta " + (row.deltaMicro > 0 ? "up" : "down"),
-    signedMoney(row.deltaMicro)));
+    usdCents(row.deltaMicro, true)));
   summary.append(line);
 
   const table = el("table", "cost-driver-metrics");
@@ -1604,7 +1610,7 @@ function costDriver(row, dim, money, signedMoney) {
     t("attribution.points", { n: signed.format(after.cacheHit - before.cacheHit) });
   const body = table.createTBody();
   for (const [metric, previous, current, change] of [
-    ["stats.cost", money(before.costMicro), money(after.costMicro), signedMoney(row.deltaMicro)],
+    ["stats.cost", usdCents(before.costMicro), usdCents(after.costMicro), usdCents(row.deltaMicro, true)],
     ["stats.requests", number.format(before.requests), number.format(after.requests), signed.format(after.requests - before.requests)],
     ["stats.tokens", number.format(before.tokens), number.format(after.tokens), signed.format(after.tokens - before.tokens)],
     ["cacheHit", cache(before.cacheHit), cache(after.cacheHit), cacheDiff],
@@ -1946,30 +1952,7 @@ function renderStats() {
   $("chart-title").textContent = t("period." + v.period);
   drawChart(v);
 
-  $("s-cache").textContent = v.input > 0 ? `${t("cacheHit")} ${hitRate(v.cachedInput, v.input)}` : "";
-  const mix = [
-    ["mix.input", Math.max(0, v.input - v.cachedInput - v.cacheWrite), "#6366f1"],
-    ["mix.cacheRead", v.cachedInput, "#a5b4fc"],
-    ["mix.cacheWrite", v.cacheWrite, "#f59e0b"],
-    ["mix.output", v.output, "#10b981"],
-  ];
-  const all = mix.reduce((a, m) => a + m[1], 0) || 1;
-  const bar = $("mix");
-  bar.replaceChildren();
-  const lg = $("mix-legend");
-  lg.replaceChildren();
-  for (const [k, n, c] of mix) {
-    const seg = el("i");
-    seg.style.width = ((n / all) * 100).toFixed(2) + "%";
-    seg.style.background = c;
-    tipText(seg, `${t(k)} ${tokens(n)} (${((n / all) * 100).toFixed(1)}%)`);
-    bar.append(seg);
-    const sp = el("span");
-    const d = el("span", "dot");
-    d.style.setProperty("--c", c);
-    sp.append(d, document.createTextNode(`${t(k)} ${tokens(n)} (${((n / all) * 100).toFixed(0)}%)`));
-    lg.append(sp);
-  }
+  renderMix(v);
 
   // the bar the rows are narrowed to
   const chip = $("focus-chip");
@@ -1999,6 +1982,7 @@ function renderStats() {
     return (x < y ? -1 : x > y ? 1 : 0) * sortState.dir;
   });
   const table = $("dim-rows");
+  const focused = table.contains(document.activeElement) ? document.activeElement.dataset.split : "";
   if (table.contains(document.activeElement) && document.activeElement.classList.contains("alias-input")) {
     renderSpeeds(v); // a name is being edited: leave the table be
     return;
@@ -2022,18 +2006,16 @@ function renderStats() {
     const tr = el("tr");
     const name = el("td");
     tipText(tr, `${label(r.source)} · ${r.label}\n${r.requests.toLocaleString()} ${t("requests")} · ${t("mix.input")} ${tokens(r.input)} · ${t("mix.output")} ${tokens(r.output)}\n${t("cacheHit")} ${hitRate(r.cachedInput, r.input)} · ${speed(r.avgSpeed)} · ${rowCost(r)}${r.unpriced ? `\n${t("unpriced", { n: r.unpriced })}` : ""}`);
-    name.append(dot(r.source), document.createTextNode(r.label));
+    const detail = splitRow(r, tr, name);
+    if (!detail) name.append(dot(r.source), document.createTextNode(r.label));
     if (prefs.dim === "project" && !PRIVATE) projectRename(name, r);
-    const pct = el("span", "pct");
-    const fill = el("i");
-    fill.style.width = ((r.costMicro / total) * 100).toFixed(1) + "%";
-    fill.style.setProperty("--c", color(r.source));
-    pct.append(fill);
-    name.append(pct);
+    name.append(costBar(r, total));
     tr.append(name, el("td", "", tokens(r.input + r.output)), el("td", "muted", hitRate(r.cachedInput, r.input)), el("td", "muted", speed(r.avgSpeed)),
       el("td", "", rowCost(r)));
     table.append(tr);
+    if (detail?.open) table.append(detail.row);
   }
+  if (focused) [...table.querySelectorAll("[data-split]")].find((b) => b.dataset.split === focused)?.focus({ preventScroll: true });
   const more = $("dim-more");
   more.hidden = rows.length <= 15;
   more.textContent = dimAll ? t("table.less") : t("table.more", { n: rows.length });
@@ -3177,12 +3159,10 @@ function reviewItem(title, meta, reason) {
 function showPriceReview(review) {
   priceCatalog(review.pricesVersion, review.pricesUpdated);
   $("price-review-dates").textContent = `${review.from} – ${review.through}`;
-  const money = new Intl.NumberFormat(LANG, { style: "currency", currency: CUR.code, maximumFractionDigits: 6 });
-  const format = (micro) => money.format(micro * CUR.rate / 1e6);
-  $("price-review-before").textContent = format(review.beforeCostMicro);
-  $("price-review-after").textContent = format(review.afterCostMicro);
+  $("price-review-before").textContent = usdCents(review.beforeCostMicro);
+  $("price-review-after").textContent = usdCents(review.afterCostMicro);
   const diff = review.afterCostMicro - review.beforeCostMicro;
-  $("price-review-delta").textContent = (diff > 0 ? "+" : "") + format(diff);
+  $("price-review-delta").textContent = usdCents(diff, true);
   $("price-review-summary").textContent = t("priceReview.summary", review);
 
   const unpriced = (review.unpriced || []).filter((issue) => !priceReviewSource || priceReviewSource === issue.source);

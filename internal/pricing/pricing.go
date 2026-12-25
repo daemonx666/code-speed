@@ -494,6 +494,85 @@ type Cost struct {
 	Pico  int64 // pico-USD
 	Micro int64 // micro-USD, rounded half up
 	Tier  int   // index of the tier used, -1 for the base prices
+	Parts Parts // what Micro is made of; zero for a cost the tool logged
+}
+
+// Parts is what a cost was paid for, micro-USD.
+type Parts struct {
+	Input  int64 `json:"inMicro,omitempty"` // not from the cache
+	Read   int64 `json:"readMicro,omitempty"`
+	Write  int64 `json:"writeMicro,omitempty"`
+	Output int64 `json:"outMicro,omitempty"`
+	// Full is the cost had there been no cache: every input token at the
+	// plain input price
+	Full int64 `json:"fullMicro,omitempty"`
+}
+
+// Sum is the cost the parts make up.
+func (p Parts) Sum() int64 { return p.Input + p.Read + p.Write + p.Output }
+
+// Add returns p + sign·o.
+func (p Parts) Add(o Parts, sign int64) Parts {
+	return Parts{p.Input + sign*o.Input, p.Read + sign*o.Read, p.Write + sign*o.Write, p.Output + sign*o.Output, p.Full + sign*o.Full}
+}
+
+// partsOf rounds the four amounts and the uncached total (pico-USD times
+// f) so that the four add up to micro exactly.
+func partsOf(amounts [4]float64, full, f float64, micro int64) Parts {
+	var n [4]int64
+	rest, largest := micro, 0
+	for i, a := range amounts {
+		n[i] = int64(math.Round(a * f / 1e6))
+		rest -= n[i]
+		if a > amounts[largest] {
+			largest = i
+		}
+	}
+	n[largest] += rest
+	return Parts{n[0], n[1], n[2], n[3], int64(math.Round(full * f / 1e6))}
+}
+
+// ScaleParts divides micro in the ratio of four amounts; full, the uncached
+// total, is scaled with them.
+func ScaleParts(amounts [4]float64, full float64, micro int64) Parts {
+	sum := amounts[0] + amounts[1] + amounts[2] + amounts[3]
+	if sum <= 0 {
+		return Parts{}
+	}
+	return partsOf(amounts, full, 1e6*float64(micro)/sum, micro)
+}
+
+// EstimateParts splits a cost of micro over the tokens of many responses
+// by the model's base prices: what the longer-context tiers and dated
+// prices of each added isn't known any more. ok is false for a model
+// without prices; exact, when the base prices alone make up the cost.
+func (t *Table) EstimateParts(source usage.Source, model string, standard, fast usage.Tokens, micro int64) (p Parts, exact, ok bool) {
+	res := t.resolveResponse(usage.Response{Source: source, Model: model})
+	if res.Kind != Priced || micro <= 0 {
+		return Parts{}, false, false
+	}
+	var amounts [4]float64
+	full := 0.0
+	add := func(tk usage.Tokens, pr Prices) {
+		w1h := min(tk.CacheWrite1h, tk.CacheWrite)
+		amounts[0] += float64(max(tk.Input-tk.CachedInput-tk.CacheWrite, 0)) * float64(pr.Input)
+		amounts[1] += float64(tk.CachedInput) * float64(pr.CachedInput)
+		amounts[2] += float64(tk.CacheWrite-w1h)*float64(pr.CacheWrite) + float64(w1h)*float64(pr.CacheWrite1h)
+		amounts[3] += float64(tk.Output) * float64(pr.Output)
+		full += float64(tk.Input)*float64(pr.Input) + float64(tk.Output)*float64(pr.Output)
+	}
+	add(standard, res.Model.prices)
+	fastPrices := res.Model.prices
+	if res.Model.fast != nil {
+		fastPrices = res.Model.fast.prices
+	}
+	add(fast, fastPrices)
+	sum := (amounts[0] + amounts[1] + amounts[2] + amounts[3]) / 1e6
+	if sum <= 0 {
+		return Parts{}, false, false
+	}
+	f := float64(micro) / sum
+	return partsOf(amounts, full, f, micro), math.Abs(f-1) < 0.002, true
 }
 
 const classCap = 100_000_000
@@ -545,7 +624,11 @@ func costOf(res Resolution, tk usage.Tokens, fast bool, atMs int64) Cost {
 	w := clamp(tk.CacheWrite - min(tk.CacheWrite1h, tk.CacheWrite))
 	out := clamp(tk.Output)
 	p := uncached*prices.Input + read*prices.CachedInput + w*prices.CacheWrite + w1h*prices.CacheWrite1h + out*prices.Output
-	return Cost{Known: true, Pico: p, Micro: (p + 500_000) / 1_000_000, Tier: tierIdx}
+	micro := (p + 500_000) / 1_000_000
+	amounts := [4]float64{float64(uncached * prices.Input), float64(read * prices.CachedInput),
+		float64(w*prices.CacheWrite + w1h*prices.CacheWrite1h), float64(out * prices.Output)}
+	full := float64(clamp(tk.Input)*prices.Input) + amounts[3]
+	return Cost{Known: true, Pico: p, Micro: micro, Tier: tierIdx, Parts: partsOf(amounts, full, 1, micro)}
 }
 
 // ReasonNoPublicRate identifies catalogued usage without a public API rate.
@@ -592,6 +675,9 @@ func (t *Table) CalculatedCost(r usage.Response) Cost {
 	if f, ok := t.multiplier(r); ok && c.Known {
 		c.Pico = int64(float64(c.Pico) * f)
 		c.Micro = (c.Pico + 500_000) / 1_000_000
+		p := c.Parts
+		c.Parts = partsOf([4]float64{float64(p.Input) * 1e6, float64(p.Read) * 1e6, float64(p.Write) * 1e6, float64(p.Output) * 1e6},
+			float64(p.Full)*1e6, f, c.Micro)
 	}
 	return c
 }

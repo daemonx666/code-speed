@@ -268,10 +268,11 @@ func (m *Monitor) SeedContext(ctx context.Context, now time.Time) int {
 	return count
 }
 
-// CountOldMessages looks the messages of days an older version sealed up in
-// the logs that are still there. Once per history; it reads them all.
-func (m *Monitor) CountOldMessages(ctx context.Context) {
-	since, sources, ok := m.Engine.MessagesMissing()
+// FillOldDays looks up what an older version didn't count on the days it
+// sealed, the messages and the parts of the cost, in the logs that are
+// still there. Once per history; it reads them all.
+func (m *Monitor) FillOldDays(ctx context.Context) {
+	since, sources, ok := m.Engine.OldDaysMissing()
 	if !ok {
 		return
 	}
@@ -280,8 +281,8 @@ func (m *Monitor) CountOldMessages(ctx context.Context) {
 	if err := m.ReplayHistory(ctx, replay, sources, since, now); err != nil {
 		return // quitting: the next start tries again
 	}
-	n := m.Engine.MessagesFill(replay)
-	log.Printf("messages: counted %d earlier days", n)
+	n := m.Engine.FillOldDays(replay)
+	log.Printf("history: completed %d earlier days", n)
 	m.SaveHistory(now)
 	debug.FreeOSMemory()
 }

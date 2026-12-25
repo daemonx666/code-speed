@@ -180,6 +180,17 @@ type RepricePlan struct {
 	version uint64
 	through string
 	updates []priceUpdate
+	splits  []splitUpdate
+}
+
+// swap puts the approved values in place, or takes them back.
+func (p *RepricePlan) swap() {
+	for i := range p.updates {
+		p.updates[i].swap()
+	}
+	for i := range p.splits {
+		p.splits[i].swap()
+	}
 }
 
 // PreviewReprice compares a finished replay with archived usage and explains
@@ -220,6 +231,7 @@ func (e *Engine) PreviewReprice(replay *Engine, since, now time.Time, diagnosis 
 				continue
 			}
 			matched[daySource{day.date, src}] = true
+			plan.splits = append(plan.splits, splitUpdate{day, src, next.splitOf(src)})
 			review.Checked++
 			review.AfterCostMicro += next.bySource[src].CostMicro
 			if len(changes) > 0 {
@@ -265,13 +277,9 @@ func (e *Engine) ApplyReprice(ctx context.Context, plan *RepricePlan, path strin
 	if err != nil {
 		return RepriceResult{}, err
 	}
-	for i := range plan.updates {
-		plan.updates[i].swap()
-	}
+	plan.swap()
 	if err := e.writeArchive(path, e.history(plan.through)); err != nil {
-		for i := range plan.updates {
-			plan.updates[i].swap()
-		}
+		plan.swap()
 		return RepriceResult{}, err
 	}
 	e.archiveVersion++

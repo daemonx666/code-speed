@@ -32,6 +32,7 @@ type historyFile struct {
 	Checkpoint     []checkpointEntry                `json:"checkpoint,omitempty"`
 	Cleanup        []archiveCleanupRange            `json:"cleanup,omitempty"`
 	MessagesRead   bool                             `json:"messagesRead,omitempty"`
+	SplitRead      bool                             `json:"splitRead,omitempty"`
 }
 
 // SetSources tells the engine which agents are being read, so the history
@@ -100,7 +101,7 @@ func (e *Engine) LoadHistory(path string) error {
 		e.closed[src] = c
 	}
 	e.restored = h.Restored
-	e.msgsRead = h.MessagesRead
+	e.msgsRead, e.splitRead = h.MessagesRead, h.SplitRead
 	e.cleanup = h.Cleanup
 	e.restoreCheckpoint(h)
 	return nil
@@ -156,7 +157,7 @@ func (e *Engine) historyForSave(now time.Time, capture bool) historyFile {
 // history builds a file snapshot through the given day with e.mu held.
 func (e *Engine) history(through string) historyFile {
 	h := historyFile{Version: historyVersion, Closed: maps.Clone(e.closed), Restored: e.restored,
-		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint, Cleanup: e.cleanup, MessagesRead: e.msgsRead}
+		CheckpointTime: e.checkpointTime, Checkpoint: e.checkpoint, Cleanup: e.cleanup, MessagesRead: e.msgsRead, SplitRead: e.splitRead}
 	for date, d := range e.days {
 		if date <= through {
 			h.Days = append(h.Days, d)
@@ -276,6 +277,7 @@ func (e *Engine) Forget(src usage.Source) {
 		delete(d.untimed, src)
 		delete(d.hours, src)
 		delete(d.msgs, src)
+		d.dropSplit(src)
 	}
 	maps.DeleteFunc(e.msgKeys, func(key, _ string) bool { return strings.HasPrefix(key, string(src)+":") })
 	for k, en := range e.known {

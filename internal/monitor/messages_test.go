@@ -40,6 +40,12 @@ func TestMessagesAreCountedOnceAndKept(t *testing.T) {
 			len(v.ByProject) != 1 || v.ByProject[0].Name != "acme" || v.ByProject[0].Count != 3 {
 			t.Fatalf("%s: %+v", when, v)
 		}
+		all := m.Engine.Period(time.Now().UnixMilli(), engine.PeriodWeek)
+		for _, r := range append(append(all.BySource, all.ByModel...), all.ByProject...) {
+			if r.CostMicro <= 0 || r.Split == nil || r.Split.Sum() != r.CostMicro || r.Split.EstMicro != 0 || r.Split.Full != r.CostMicro {
+				t.Fatalf("%s: %s cost %d, parts %+v", when, r.Name, r.CostMicro, r.Split)
+			}
+		}
 		if n := m.Engine.Snapshot(time.Now().UnixMilli()).Today.Messages; n == nil || *n != 1 {
 			t.Fatalf("%s: today %v", when, n)
 		}
@@ -57,8 +63,10 @@ func TestMessagesAreCountedOnceAndKept(t *testing.T) {
 		var h map[string]any
 		json.Unmarshal(b, &h)
 		delete(h, "messagesRead")
+		delete(h, "splitRead")
 		for _, d := range h["days"].([]any) {
 			delete(d.(map[string]any), "messages")
+			delete(d.(map[string]any), "split")
 		}
 		b, _ = json.Marshal(h)
 		os.WriteFile(hist, b, 0o600)
@@ -69,13 +77,13 @@ func TestMessagesAreCountedOnceAndKept(t *testing.T) {
 	if v := m.Engine.Period(time.Now().UnixMilli(), engine.PeriodWeek).Messages; v.Missing != 1 || v.Count != 1 || !v.Counting {
 		t.Fatalf("before looking: %+v", v)
 	}
-	m.CountOldMessages(context.Background())
+	m.FillOldDays(context.Background())
 	check("looked up in the logs", m)
 	m.CloseHistory(time.Now())
 	m = open(t, hist, roots, nil)
 	m.Seed(time.Now())
 	check("and kept", m)
-	if _, _, ok := m.Engine.MessagesMissing(); ok {
+	if _, _, ok := m.Engine.OldDaysMissing(); ok {
 		t.Fatal("it would read all the logs again")
 	}
 	m.CloseHistory(time.Now())
@@ -85,7 +93,7 @@ func TestMessagesAreCountedOnceAndKept(t *testing.T) {
 	os.Remove(filepath.Join(root, "old.jsonl"))
 	m = open(t, hist, roots, nil)
 	m.Seed(time.Now())
-	m.CountOldMessages(context.Background())
+	m.FillOldDays(context.Background())
 	if v := m.Engine.Period(time.Now().UnixMilli(), engine.PeriodWeek).Messages; v.Missing != 1 || v.Count != 1 || v.Counting {
 		t.Fatalf("with a log gone: %+v", v)
 	}

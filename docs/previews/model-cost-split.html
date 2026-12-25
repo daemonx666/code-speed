@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>样稿 · 按模型看费用构成</title>
+<link rel="stylesheet" href="../../internal/gui/assets/app.css">
+<style>
+  /* 样稿页面框架，不进入产品 */
+  html, body { user-select: text; }
+  .board { display: flex; flex-wrap: wrap; gap: 20px; padding: 16px; align-items: flex-start; }
+  .board > h1 { flex-basis: 100%; margin: 0; font-size: 16px; }
+  .board > p.lead { flex-basis: 100%; margin: -12px 0 0; color: var(--fg-2); font-size: 12px; }
+  .frame { width: 400px; flex: none; }
+  .frame > .cap { font-size: 12px; margin: 0 0 6px; }
+  .frame > .cap b { color: var(--accent); }
+  .panel { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+  .note { font-size: 11.5px; color: var(--fg-2); margin: 8px 0 0; line-height: 1.55; }
+  .theme-toggle { position: fixed; right: 16px; top: 12px; z-index: 5; }
+  /* 新增元素的样式（实现时并入 app.css） */
+  .k { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+  .arr { display: inline-block; width: 13px; font-size: 8px; color: var(--muted); vertical-align: 1px; }
+  .kinds { display: flex; margin-top: 4px; border-radius: 99px; overflow: hidden; min-width: 6px; }
+  .kinds i { display: block; height: 100%; }
+  .rows tr.opened td { background: none; }
+  .rows tr.det > td { border-top: 0; padding: 0 0 8px; max-width: none; white-space: normal; }
+  .split { width: 100%; border-collapse: collapse; background: var(--pill); border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .rows .split th { padding: 6px 8px 3px; }
+  .rows .split td, .split td { border: 0; padding: 3px 8px; text-align: right; max-width: none; }
+  .rows .split tr:last-child td { padding-bottom: 7px; }
+  .split td:first-child { text-align: left; }
+  .split td:nth-child(3), .split td:nth-child(5) { color: var(--muted); }
+  .save { margin: 5px 0 0 2px; } .save b { color: var(--green); }
+  .legend2 { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--fg-2); margin-top: 7px; }
+  .mixbar { display: flex; height: 9px; border-radius: 99px; overflow: hidden; margin-top: 8px; }
+  .card { margin-top: 10px; } .card:first-child { margin-top: 0; }
+  .mrow { margin-top: 10px; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<button class="btn theme-toggle" onclick="document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark'">切换深浅色</button>
+<div class="board">
+<h1>按模型看费用构成：放在哪里</h1>
+<p class="lead">示例数据，各项按单价算出，能对上总数。面板宽 400px。</p>
+
+<div class="frame"><p class="cap"><b>A（推荐）</b> 点开模型那一行</p><div class="panel">
+  <div class="card"><div class="row between"><h2>费用构成</h2><div class="seg small"><button>Tokens</button><button aria-checked="true">费用</button></div></div><div class="mixbar"><i style="width:15.2%;background:#6366f1"></i><i style="width:59.4%;background:#a5b4fc"></i><i style="width:11.7%;background:#f59e0b"></i><i style="width:13.7%;background:#10b981"></i></div><div class="legend2"><span><span class="k" style="background:#6366f1"></span>新输入 $411.40（15%）</span><span><span class="k" style="background:#a5b4fc"></span>缓存读 $1,609（59%）</span><span><span class="k" style="background:#f59e0b"></span>缓存写 $316.80（12%）</span><span><span class="k" style="background:#10b981"></span>输出 $371.00（14%）</span></div></div>
+  <div class="card"><div class="seg"><button>应用</button><button aria-checked="true">模型</button><button>项目</button><button>推理强度</button><button>模式</button></div><table class="rows" style="margin-top:10px"><tr><th>名称</th><th>Tokens</th><th>缓存</th><th aria-sort="descending">费用</th></tr><tr class=""><td><span class="arr">▶</span><span class="dot" style="--c:#4f7cff"></span>gpt-6.3-astra<span class="kinds" style="height:3px;width:100%"><i style="width:20.1%;background:#6366f1"></i><i style="width:68.5%;background:#a5b4fc"></i><i style="width:11.3%;background:#10b981"></i></span></td><td>3.50B</td><td class="muted">99%</td><td>$2,011</td></tr><tr class="opened"><td><span class="arr">▼</span><span class="dot" style="--c:#d97757"></span>claude-opus-5-6<span class="kinds" style="height:3px;width:28%"><i style="width:0.9%;background:#6366f1"></i><i style="width:33.7%;background:#a5b4fc"></i><i style="width:45.6%;background:#f59e0b"></i><i style="width:19.8%;background:#10b981"></i></span></td><td>990M</td><td class="muted">97%</td><td>$564.68</td></tr><tr class="det"><td colspan="4"><table class="split"><tr><th></th><th>Tokens</th><th>单价/百万</th><th>费用</th><th>占比</th></tr><tr><td><span class="k" style="background:#6366f1"></span>新输入</td><td>1.2M</td><td>$4</td><td>$4.80</td><td>1%</td></tr><tr><td><span class="k" style="background:#a5b4fc"></span>缓存读</td><td>951M</td><td>$0.2</td><td>$190.28</td><td>34%</td></tr><tr><td><span class="k" style="background:#f59e0b"></span>缓存写</td><td>32.2M</td><td>$8</td><td>$257.60</td><td>46%</td></tr><tr><td><span class="k" style="background:#10b981"></span>输出</td><td>5.6M</td><td>$20</td><td>$112.00</td><td>20%</td></tr></table>
+    <p class="muted small save">不用缓存约需 $4,051，缓存省下 <b>86%</b>。</p></td></tr><tr class=""><td><span class="arr">▶</span><span class="dot" style="--c:#d97757"></span>claude-sonnet-5-6<span class="kinds" style="height:3px;width:7%"><i style="width:1.4%;background:#6366f1"></i><i style="width:30.4%;background:#a5b4fc"></i><i style="width:44.8%;background:#f59e0b"></i><i style="width:23.4%;background:#10b981"></i></span></td><td>421M</td><td class="muted">96%</td><td>$132.20</td></tr></table></div>
+  </div>
+  <p class="note">① 名称下面的色条改成四色，不点开也能看出钱花在哪。<br>② 点一行，在原位展开明细；再点收起。「应用」「项目」维度也能展开。<br>③ 上面原有的「Token 构成」卡片加一个 Tokens / 费用 切换，看整体。</p></div>
+
+<div class="frame"><p class="cap"><b>A</b> 有估算时（GPT 等有长上下文加价的模型）</p><div class="panel">
+  <div class="card"><div class="seg"><button>应用</button><button aria-checked="true">模型</button><button>项目</button><button>推理强度</button><button>模式</button></div><table class="rows" style="margin-top:10px"><tr><th>名称</th><th>Tokens</th><th>缓存</th><th aria-sort="descending">费用</th></tr><tr class="opened"><td><span class="arr">▼</span><span class="dot" style="--c:#4f7cff"></span>gpt-6.3-astra<span class="kinds" style="height:3px;width:100%"><i style="width:20.1%;background:#6366f1"></i><i style="width:68.5%;background:#a5b4fc"></i><i style="width:11.3%;background:#10b981"></i></span></td><td>3.50B</td><td class="muted">99%</td><td>$2,011</td></tr><tr class="det"><td colspan="4"><table class="split"><tr><th></th><th>Tokens</th><th>单价/百万</th><th>费用</th><th>占比</th></tr><tr><td><span class="k" style="background:#6366f1"></span>新输入</td><td>50.6M</td><td>$8</td><td>≈$404.80</td><td>20%</td></tr><tr><td><span class="k" style="background:#a5b4fc"></span>缓存读</td><td>3.45B</td><td>$0.4</td><td>≈$1,378</td><td>69%</td></tr><tr><td><span class="k" style="background:#10b981"></span>输出</td><td>5.7M</td><td>$40</td><td>≈$228.00</td><td>11%</td></tr></table>
+    <p class="muted small save">不用缓存约需 $28,201，缓存省下 <b>93%</b>。含长上下文加价，旧日期为估算。</p></td></tr><tr class=""><td><span class="arr">▶</span><span class="dot" style="--c:#d97757"></span>claude-opus-5-6<span class="kinds" style="height:3px;width:28%"><i style="width:0.9%;background:#6366f1"></i><i style="width:33.7%;background:#a5b4fc"></i><i style="width:45.6%;background:#f59e0b"></i><i style="width:19.8%;background:#10b981"></i></span></td><td>990M</td><td class="muted">97%</td><td>$564.68</td></tr><tr class=""><td><span class="arr">▶</span><span class="dot" style="--c:#d97757"></span>claude-sonnet-5-6<span class="kinds" style="height:3px;width:7%"><i style="width:1.4%;background:#6366f1"></i><i style="width:30.4%;background:#a5b4fc"></i><i style="width:44.8%;background:#f59e0b"></i><i style="width:23.4%;background:#10b981"></i></span></td><td>421M</td><td class="muted">96%</td><td>$132.20</td></tr></table></div></div>
+  <p class="note">日志已被清理的旧日期没法精确拆，前面加「≈」并说明；总费用始终是准确的。</p></div>
+
+<div class="frame"><p class="cap"><b>B</b> 单独一张「各模型费用构成」卡片</p><div class="panel">
+  <div class="card"><div class="seg"><button>应用</button><button aria-checked="true">模型</button><button>项目</button><button>推理强度</button><button>模式</button></div><table class="rows" style="margin-top:10px"><tr><th>名称</th><th>Tokens</th><th>缓存</th><th aria-sort="descending">费用</th></tr><tr class=""><td><span class="dot" style="--c:#4f7cff"></span>gpt-6.3-astra<span class="pct"><i style="width:74%;--c:#4f7cff"></i></span></td><td>3.50B</td><td class="muted">99%</td><td>$2,011</td></tr><tr class=""><td><span class="dot" style="--c:#d97757"></span>claude-opus-5-6<span class="pct"><i style="width:21%;--c:#d97757"></i></span></td><td>990M</td><td class="muted">97%</td><td>$564.68</td></tr><tr class=""><td><span class="dot" style="--c:#d97757"></span>claude-sonnet-5-6<span class="pct"><i style="width:5%;--c:#d97757"></i></span></td><td>421M</td><td class="muted">96%</td><td>$132.20</td></tr></table></div>
+  <div class="card"><h2>各模型费用构成</h2><div class="legend2"><span><span class="k" style="background:#6366f1"></span>新输入</span><span><span class="k" style="background:#a5b4fc"></span>缓存读</span><span><span class="k" style="background:#f59e0b"></span>缓存写</span><span><span class="k" style="background:#10b981"></span>输出</span></div><div class="mrow"><div class="row between"><span><span class="dot" style="--c:#4f7cff"></span> gpt-6.3-astra</span><span>$2,011</span></div><span class="kinds" style="height:9px;width:100%"><i style="width:20.1%;background:#6366f1"></i><i style="width:68.5%;background:#a5b4fc"></i><i style="width:11.3%;background:#10b981"></i></span></div><div class="mrow"><div class="row between"><span><span class="dot" style="--c:#d97757"></span> claude-opus-5-6</span><span>$564.68</span></div><span class="kinds" style="height:9px;width:28%"><i style="width:0.9%;background:#6366f1"></i><i style="width:33.7%;background:#a5b4fc"></i><i style="width:45.6%;background:#f59e0b"></i><i style="width:19.8%;background:#10b981"></i></span></div><div class="mrow"><div class="row between"><span><span class="dot" style="--c:#d97757"></span> claude-sonnet-5-6</span><span>$132.20</span></div><span class="kinds" style="height:9px;width:7%"><i style="width:1.4%;background:#6366f1"></i><i style="width:30.4%;background:#a5b4fc"></i><i style="width:44.8%;background:#f59e0b"></i><i style="width:23.4%;background:#10b981"></i></span></div></div></div>
+  <p class="note">不用点就能横向比较，但看不到单价和具体数字（要悬停），统计页也会更长。</p></div>
+</div>
+</body>
+</html>

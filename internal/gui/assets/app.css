@@ -270,6 +270,16 @@ table.rows { width: 100%; border-collapse: collapse; font-size: 12px; }
 #icloud-stats tfoot th, #icloud-stats tfoot td { font-weight: 650; }
 .rows td:first-child .dot { margin-right: 6px; vertical-align: 0; }
 .rows .pct { display: block; height: 3px; background: var(--pill); border-radius: 99px; margin-top: 3px; overflow: hidden; }
+.rows .pct.kinds { display: flex; }
+.rows tr.opens { cursor: pointer; }
+.split-toggle { border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+.split-toggle .arrow { display: inline-block; width: 13px; font-size: 8px; color: var(--muted); vertical-align: 1px; text-align: left; }
+.rows tr.split-row > td { border-top: 0; padding: 0 0 8px; max-width: none; white-space: normal; }
+.split-row p { margin: 5px 2px 0; line-height: 1.5; }
+.split { width: 100%; border-collapse: collapse; background: var(--pill); border-radius: 8px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rows .split th { padding: 6px 8px 3px; }
+.rows .split td { border: 0; padding: 3px 8px; max-width: none; }
+.rows .split tr:last-child td { padding-bottom: 7px; }
 .rows .pct i { display: block; height: 100%; background: var(--c); }
 
 /* settings */
@@ -709,3 +719,5 @@ tr:hover .rename, .rename:focus-visible { visibility: visible; }
 .ask-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .ask-buttons .btn + .btn { margin-left: 0; }
 .btn.ask-danger { background: var(--red); border-color: var(--red); color: #fff; }
+#mix-title { display: inline; margin-right: 6px; }
+#mix { margin-top: 8px; }

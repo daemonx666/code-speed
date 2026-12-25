@@ -68,20 +68,20 @@ func (e *Engine) forgetMessageKeys() {
 	maps.DeleteFunc(e.msgKeys, func(_, date string) bool { return date <= open })
 }
 
-// MessagesMissing is the first sealed day an agent was used on whose
-// messages weren't counted, once until MessagesFill; ok is false when there
-// is none.
-func (e *Engine) MessagesMissing() (since time.Time, sources map[usage.Source]bool, ok bool) {
+// OldDaysMissing is the first sealed day whose messages or cost parts
+// weren't counted, until FillOldDays has looked in the logs once; ok is
+// false when there is none.
+func (e *Engine) OldDaysMissing() (since time.Time, sources map[usage.Source]bool, ok bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.msgsRead {
-		return time.Time{}, nil, false
-	}
 	first := ""
 	sources = map[usage.Source]bool{}
 	for date, d := range e.days {
 		for src := range d.bySource {
-			if e.messagesUnknown(d, src) && slices.Contains(e.activeSources(), src) {
+			if !src.CountsMessages() || !slices.Contains(e.activeSources(), src) {
+				continue // the others' records aren't worth a second read
+			}
+			if !e.msgsRead && e.messagesUnknown(d, src) || !e.splitRead && e.unsplit(d, src) {
 				sources[src] = true
 				if first == "" || date < first {
 					first = date
@@ -90,7 +90,7 @@ func (e *Engine) MessagesMissing() (since time.Time, sources map[usage.Source]bo
 		}
 	}
 	if first == "" {
-		e.msgsRead = true
+		e.msgsRead, e.splitRead = true, true
 		return time.Time{}, nil, false
 	}
 	since, err := time.ParseInLocation(time.DateOnly, first, e.loc)
@@ -102,10 +102,11 @@ func (e *Engine) messagesUnknown(d *day, src usage.Source) bool {
 	return src.CountsMessages() && a != nil && a.Requests > 0 && d.msgs[src] == nil && d.date <= e.closed[src]
 }
 
-// MessagesFill takes the uncounted days' messages from a replay of the
-// logs, where the logs still hold the day: agents delete old logs, and with
-// more than one request in twenty gone the messages stay unknown.
-func (e *Engine) MessagesFill(replay *Engine) (days int) {
+// FillOldDays takes the uncounted days' messages and cost parts from a
+// replay of the logs, where the logs still hold them: agents delete old
+// logs, and with more than one request in twenty gone a day's messages stay
+// unknown.
+func (e *Engine) FillOldDays(replay *Engine) (days int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for date, d := range e.days {
@@ -113,20 +114,26 @@ func (e *Engine) MessagesFill(replay *Engine) (days int) {
 		if from == nil {
 			continue
 		}
+		filled := false
 		for src, a := range d.bySource {
-			if !e.messagesUnknown(d, src) || from.bySource[src] == nil || from.bySource[src].Requests*20 < a.Requests*19 {
-				continue
+			if e.messagesUnknown(d, src) && from.bySource[src] != nil && from.bySource[src].Requests*20 >= a.Requests*19 {
+				d.msgs[src] = from.messages(src).clone()
+				filled = true
 			}
-			d.msgs[src] = from.messages(src).clone()
+			if e.unsplit(d, src) && d.splitFrom(from, src) {
+				filled = true
+			}
+		}
+		if filled {
 			days++
 		}
 	}
-	e.msgsRead = true
+	e.msgsRead, e.splitRead = true, true
 	return days
 }
 
 // NewReplay is an engine to replay logs from the given day into, for
-// MessagesFill.
+// FillOldDays.
 func (e *Engine) NewReplay(since time.Time, sources map[usage.Source]bool) *Engine {
 	e.mu.Lock()
 	defer e.mu.Unlock()

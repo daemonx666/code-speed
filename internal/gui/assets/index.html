@@ -186,7 +186,11 @@
     </div>
 
     <div class="card">
-      <div class="row between"><h2 data-i18n="stats.breakdown"></h2><span id="s-cache" class="muted small"></span></div>
+      <div class="row between"><span><h2 id="mix-title"></h2> <span id="s-cache" class="muted small"></span></span>
+        <div class="seg small" id="mix-by" role="radiogroup">
+          <button role="radio" data-v="tokens" data-i18n="metric.tokens"></button>
+          <button role="radio" data-v="cost" data-i18n="metric.cost"></button>
+        </div></div>
       <div id="mix" class="mix"></div>
       <div id="mix-legend" class="legend"></div>
     </div>

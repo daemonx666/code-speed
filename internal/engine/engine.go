@@ -62,9 +62,11 @@ type Engine struct {
 	active []usage.Source
 	// msgKeys are the messages counted on days still open, by key, with
 	// their day; msgsRead: the days before messages were counted were
-	// looked up in the logs (MessagesFill)
+	// looked up in the logs (FillOldDays)
 	msgKeys  map[string]string
 	msgsRead bool
+	// splitRead: the same for the days before cost parts were counted
+	splitRead bool
 	// reads is how far the agents' records have been read, nil when nobody
 	// tells (see TrackReads)
 	reads        *reads

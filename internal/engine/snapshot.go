@@ -14,6 +14,9 @@ type Row struct {
 	Source   usage.Source `json:"source"` // the agent the row belongs to
 	AvgSpeed float64      `json:"avgSpeed"`
 	Agg
+	// Split is what the cost was paid for, in a period's rows by agent,
+	// model and project; nil without a priced cost
+	Split *Split `json:"split,omitempty"`
 }
 
 // DayTotal is one day of the history strip.

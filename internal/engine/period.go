@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -85,6 +86,8 @@ type PeriodView struct {
 	Attribution *CostAttribution `json:"attribution,omitempty"`
 	// Messages the user sent, nil when no day of the period counts them
 	Messages *Messages `json:"messages,omitempty"`
+	// Split is what the whole period's cost was paid for
+	Split *Split `json:"split,omitempty"`
 }
 
 // Prev is the totals of the period before.
@@ -333,6 +336,16 @@ func (e *Engine) period(nowMs int64, period string, baseline *CostDayBaseline, f
 
 	if len(focus) > 0 && focus[0] != "" {
 		e.focus(&v, days, today, focus[0])
+	}
+	parts := e.splitsOf(days)
+	if parts.total.Sum() > 0 {
+		v.Split = &parts.total
+	}
+	switch {
+	case v.Focus == "":
+		parts.attach(&v)
+	case v.Period != PeriodDay: // an hour isn't kept by model
+		e.splitsOf(slices.DeleteFunc(slices.Clone(days), func(d *day) bool { return !strings.HasPrefix(d.date, v.Focus) })).attach(&v)
 	}
 	if v.Period != PeriodAll {
 		// a focused day compares with the days before it, else the period

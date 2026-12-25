@@ -102,6 +102,122 @@ function renderModeNote(v) {
   if (!n.hidden) n.textContent = t("mode.since", { d: dayLabel(v.modeSince, { year: "numeric", month: "short", day: "numeric" }) });
 }
 
+// --- what the cost was paid for ------------------------------------------------
+
+// the four kinds of tokens a request is charged for, everywhere in these
+// colours: how many of a row's are of the kind, and its part of the cost
+const KINDS = [
+  { label: "split.input", color: "#6366f1", tokens: (r) => Math.max(0, r.input - r.cachedInput - r.cacheWrite), cost: "inMicro" },
+  { label: "mix.cacheRead", color: "#a5b4fc", tokens: (r) => r.cachedInput, cost: "readMicro" },
+  { label: "mix.cacheWrite", color: "#f59e0b", tokens: (r) => r.cacheWrite, cost: "writeMicro" },
+  { label: "mix.output", color: "#10b981", tokens: (r) => r.output, cost: "outMicro" },
+];
+const splitSum = (s) => KINDS.reduce((a, k) => a + (s[k.cost] || 0), 0);
+// a rounding's worth of estimate isn't worth a sign
+const estimated = (s) => (s.estMicro || 0) > splitSum(s) * 0.01;
+
+// renderMix draws the period's tokens, or its cost, by kind.
+function renderMix(v) {
+  const byCost = prefs.mixBy === "cost" && !!v.split && !PRIVATE;
+  $("mix-by").hidden = !v.split || PRIVATE;
+  for (const b of $("mix-by").querySelectorAll("button")) b.setAttribute("aria-checked", String((b.dataset.v === "cost") === byCost));
+  $("mix-title").textContent = t(byCost ? "split.title" : "stats.breakdown");
+  $("s-cache").textContent = v.input > 0 ? `${t("cacheHit")} ${hitRate(v.cachedInput, v.input)}` : "";
+  const parts = KINDS.map((k) => ({ k, n: byCost ? v.split[k.cost] || 0 : k.tokens(v) }));
+  const all = parts.reduce((a, p) => a + p.n, 0) || 1;
+  const show = (n) => (byCost ? (estimated(v.split) ? "≈" : "") + usd(n) : tokens(n));
+  $("mix").replaceChildren(...parts.map(({ k, n }) => {
+    const seg = el("i");
+    seg.style.width = ((n / all) * 100).toFixed(2) + "%";
+    seg.style.background = k.color;
+    tipText(seg, `${t(k.label)} ${show(n)} (${((n / all) * 100).toFixed(1)}%)`);
+    return seg;
+  }));
+  $("mix-legend").replaceChildren(...parts.map(({ k, n }) => {
+    const item = el("span"), d = el("span", "dot");
+    d.style.setProperty("--c", k.color);
+    item.append(d, document.createTextNode(`${t(k.label)} ${show(n)} (${((n / all) * 100).toFixed(0)}%)`));
+    return item;
+  }));
+}
+
+// costBar is a row's share of the table's cost, in the kinds' colours when
+// they are known.
+function costBar(r, total) {
+  const bar = el("span", "pct");
+  const width = (n) => ((n / total) * 100).toFixed(2) + "%";
+  if (!r.split || PRIVATE) {
+    const fill = el("i");
+    fill.style.width = width(r.costMicro);
+    fill.style.setProperty("--c", color(r.source));
+    bar.append(fill);
+    return bar;
+  }
+  bar.classList.add("kinds");
+  const scale = r.costMicro / (splitSum(r.split) || 1);
+  for (const k of KINDS) {
+    const fill = el("i");
+    fill.style.width = width((r.split[k.cost] || 0) * scale);
+    fill.style.setProperty("--c", k.color);
+    bar.append(fill);
+  }
+  return bar;
+}
+
+const splitOpen = new Set();
+
+// splitRow makes a row of the table open into its cost by kind; null for
+// one without.
+function splitRow(r, tr, name) {
+  if (!r.split) return null;
+  const key = [prefs.dim, r.source, r.name].join("|");
+  const open = splitOpen.has(key);
+  const toggle = () => {
+    if (!splitOpen.delete(key)) splitOpen.add(key);
+    hideTip();
+    renderStats();
+  };
+  const button = el("button", "split-toggle");
+  button.type = "button";
+  button.dataset.split = key;
+  button.setAttribute("aria-expanded", String(open));
+  button.append(el("span", "arrow", open ? "▼" : "▶"), dot(r.source), document.createTextNode(r.label));
+  name.append(button);
+  tr.classList.add("opens");
+  tr.addEventListener("click", (e) => {
+    if (e.target.closest("input, .rename")) return;
+    toggle();
+  });
+  if (!open) return { open };
+
+  const s = r.split, sum = splitSum(s), about = estimated(s) ? "≈" : "";
+  const table = el("table", "split");
+  const head = el("tr");
+  for (const h of ["", "split.tokens", "split.rate", "split.cost", "split.share"]) head.append(el("th", "", h ? t(h) : ""));
+  table.append(head);
+  for (const k of KINDS) {
+    const n = k.tokens(r), cost = s[k.cost] || 0;
+    if (!n) continue;
+    const line = el("tr"), kind = el("td"), d = el("span", "dot");
+    d.style.setProperty("--c", k.color);
+    kind.append(d, document.createTextNode(t(k.label)));
+    line.append(kind, el("td", "", tokens(n)), el("td", "muted", PRIVATE ? "—" : about + usdCents((cost / n) * 1e6)),
+      el("td", "", about + usdCents(cost)), el("td", "muted", PRIVATE || !sum ? "—" : ((cost / sum) * 100).toFixed(0) + "%"));
+    table.append(line);
+  }
+  const notes = [];
+  if (!PRIVATE && s.fullMicro > sum) notes.push(t("split.saved", { full: usd(s.fullMicro), p: ((1 - sum / s.fullMicro) * 100).toFixed(0) }));
+  if (about) notes.push(t("split.estimated"));
+  if (!PRIVATE && sum < r.costMicro * 0.99) notes.push(t("split.rest", { c: usd(r.costMicro - sum) }));
+  if (r.unpriced) notes.push(t("unpriced", { n: r.unpriced }));
+  const row = el("tr", "split-row"), cell = el("td");
+  cell.colSpan = 5;
+  cell.append(table);
+  if (notes.length) cell.append(el("p", "muted small", notes.join(" ")));
+  row.append(cell);
+  return { open, row };
+}
+
 // --- messages the user sent ----------------------------------------------------
 
 // axisEnds writes the first, middle and last label under a bar chart.
@@ -553,6 +669,7 @@ function startFeatures() {
     const next = MENU_KINDS.find((k) => !items.some((it) => it.kind === k)) || "cost";
     changeSetting({ menuItems: [...items, { kind: next }] });
   });
+  seg("mix-by", prefs.mixBy || "tokens", (v) => { prefs.mixBy = v; save("prefs", prefs); if (periodView) renderMix(periodView); });
   seg("msg-by", prefs.msgBy || "source", (v) => { prefs.msgBy = v; save("prefs", prefs); if (periodView) renderMessages(periodView); });
   $("conc-source").addEventListener("change", (e) => {
     concSrc = e.target.value;

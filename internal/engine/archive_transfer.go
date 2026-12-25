@@ -137,7 +137,7 @@ func (e *Engine) archiveRestoreEntries(h portableHistory, today string) ([]Archi
 					local, backup := newDay(incoming.date), newDay(incoming.date)
 					local.addArchiveSource(current, src)
 					backup.addArchiveSource(incoming, src)
-					local.msgs, backup.msgs = nil, nil // older backups have none
+					local.msgs, backup.msgs, local.split, backup.split = nil, nil, nil, nil // older backups have none
 					if reflect.DeepEqual(local, backup) {
 						status = "duplicate"
 					}
@@ -227,7 +227,7 @@ func copyArchiveDay(date string, current *day) *day {
 	d.bySource, d.byProject, d.byModel = maps.Clone(d.bySource), maps.Clone(d.byProject), maps.Clone(d.byModel)
 	d.byEffort, d.dists, d.hours = maps.Clone(d.byEffort), maps.Clone(d.dists), maps.Clone(d.hours)
 	d.fast, d.busy, d.untimed = maps.Clone(d.fast), maps.Clone(d.busy), maps.Clone(d.untimed)
-	d.imported, d.msgs = maps.Clone(d.imported), maps.Clone(d.msgs)
+	d.imported, d.msgs, d.split = maps.Clone(d.imported), maps.Clone(d.msgs), maps.Clone(d.split)
 	return &d
 }
 
@@ -277,5 +277,7 @@ func (d *day) addArchiveSource(incoming *day, src usage.Source) {
 	if m := incoming.msgs[src]; m != nil {
 		d.msgs[src] = m
 	}
+	d.dropSplit(src)
+	maps.Copy(d.split, incoming.splitOf(src))
 	d.modeTracked = d.modeTracked && incoming.modeTracked
 }

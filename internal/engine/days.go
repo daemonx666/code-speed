@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/daemonx666/code-speed/internal/pricing"
 	"github.com/daemonx666/code-speed/internal/usage"
 )
 
@@ -131,13 +132,14 @@ type day struct {
 	busy    map[usage.Source]*[1440]uint16
 	untimed map[usage.Source]int64
 	msgs    map[usage.Source]*msgDay // the messages the user sent
+	split   map[splitKey]pricing.Parts
 }
 
 func newDay(date string) *day {
 	return &day{date: date, bySource: map[usage.Source]*Agg{}, byModel: map[modelKey]*Agg{},
 		byProject: map[projectKey]*Agg{}, byEffort: map[effortKey]*Agg{}, hours: map[usage.Source]*[24]Hour{},
 		dists: map[distKey]*Dist{}, fast: map[modelKey]*Agg{}, modeTracked: true,
-		busy: map[usage.Source]*[1440]uint16{}, untimed: map[usage.Source]int64{}, msgs: map[usage.Source]*msgDay{}}
+		busy: map[usage.Source]*[1440]uint16{}, untimed: map[usage.Source]int64{}, msgs: map[usage.Source]*msgDay{}, split: map[splitKey]pricing.Parts{}}
 }
 
 func get[K comparable](m map[K]*Agg, k K) *Agg {
@@ -167,6 +169,7 @@ func (d *day) apply(e *entry, sign int64, loc *time.Location) {
 	}
 	mk := modelKey{e.r.Source, model}
 	get(d.byModel, mk).apply(e, sign)
+	d.applySplit(splitKey{e.r.Source, false, model}, e.cost.Parts, sign)
 	if e.r.Fast {
 		get(d.fast, mk).apply(e, sign)
 	}
@@ -187,6 +190,7 @@ func (d *day) apply(e *entry, sign int64, loc *time.Location) {
 		proj = "—"
 	}
 	get(d.byProject, projectKey{e.r.Source, proj}).apply(e, sign)
+	d.applySplit(splitKey{e.r.Source, true, proj}, e.cost.Parts, sign)
 	effort := e.r.Effort
 	if effort == "" {
 		effort = "—"
@@ -228,6 +232,7 @@ type dayJSON struct {
 	Busy        map[usage.Source]busy `json:"busy,omitempty"`
 	// Messages the user sent; an agent used but not here wasn't counted
 	Messages map[usage.Source]*msgDay `json:"messages,omitempty"`
+	Split    []splitJSON              `json:"split,omitempty"`
 }
 
 type keyedDist struct {
@@ -259,6 +264,9 @@ func (d *day) MarshalJSON() ([]byte, error) {
 		} else {
 			j.Dists = append(j.Dists, keyedDist{k.Source, k.Model, *x})
 		}
+	}
+	for k, p := range d.split {
+		j.Split = append(j.Split, splitJSON{k.Source, k.Project, k.Name, p})
 	}
 	j.ModeTracked = d.modeTracked
 	for k, a := range d.fast {
@@ -330,6 +338,9 @@ func (d *day) UnmarshalJSON(b []byte) error {
 		if b.Untimed != 0 {
 			d.untimed[src] = b.Untimed
 		}
+	}
+	for _, x := range j.Split {
+		d.split[splitKey{x.Source, x.Project, x.Name}] = x.Parts
 	}
 	for src, m := range j.Messages {
 		if m != nil {
