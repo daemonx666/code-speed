@@ -103,3 +103,24 @@ func TestTrayRoomIsEachDisplaysOwn(t *testing.T) {
 		t.Fatalf("full screen: %q", s)
 	}
 }
+
+func TestTrayMoverMovesOnce(t *testing.T) {
+	hidden := trayLook{Bar: true}
+	var m trayMover
+	for name, no := range map[string]bool{
+		"off":            m.due(false, hidden, roomHidden),
+		"text left out":  m.due(true, hidden, roomShort),
+		"bar hidden":     m.due(true, trayLook{}, roomHidden),
+		"shown just now": m.due(true, trayLook{Bar: true, Visible: true}, roomHidden),
+	} {
+		if no {
+			t.Errorf("%s: moved", name)
+		}
+	}
+	if !m.due(true, hidden, roomHidden) {
+		t.Fatal("a hidden icon wasn't moved")
+	}
+	if m.due(true, hidden, roomHidden) {
+		t.Fatal("moved twice")
+	}
+}

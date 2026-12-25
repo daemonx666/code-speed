@@ -35,6 +35,8 @@ type trayStatus struct {
 	// Room: the icon is shown without its text ("short") or not at all
 	// ("hidden"), for want of room in the menu bar (trayRoom)
 	Room string `json:"room,omitempty"`
+	// Moved: hidden, it was moved into sight by itself since the app started
+	Moved bool `json:"moved,omitempty"`
 }
 
 func tighterQuota(a, b *trayQuota) bool {

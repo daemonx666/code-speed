@@ -63,6 +63,9 @@ type Settings struct {
 	MenuQuotaSource usage.Source `json:"menuQuotaSource,omitempty"`
 	// MenuItems are the readings of the custom menu bar, in order
 	MenuItems []MenuItem `json:"menuItems,omitempty"`
+	// MenuBarMove moves the icon into sight when macOS has no room for it,
+	// once a run. On by default.
+	MenuBarMove bool `json:"menuBarMove"`
 	// Privacy hides money, project names, session titles and paths in the
 	// panel, the orb and notifications, and leaves the menu bar an icon.
 	Privacy bool `json:"privacy,omitempty"`
@@ -315,7 +318,7 @@ var Currencies = map[string]string{"USD": "$", "CNY": "¥", "EUR": "€", "GBP":
 
 // Default is a fresh install's settings.
 func Default() Settings {
-	return Settings{Language: LangAuto, MenuBar: MenuSpeed, Theme: ThemeAuto, Numbers: NumbersMetric,
+	return Settings{Language: LangAuto, MenuBar: MenuSpeed, MenuBarMove: true, Theme: ThemeAuto, Numbers: NumbersMetric,
 		Alerts:      Alerts{Quota: []float64{80, 95}, Pace: true, Budget: true, CostJumpPercent: 50, CostJumpUSD: 5, ExpiringPercent: 40},
 		StatusCheck: true,
 		Archive:     ArchiveSchedule{Time: DefaultArchiveTime},

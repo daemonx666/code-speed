@@ -414,6 +414,7 @@ func Run(version string) error {
 		defer tick.Stop()
 		last := ""
 		var room trayRooms
+		var mover trayMover
 		var looked time.Time
 		chosen := ""
 		for {
@@ -437,7 +438,16 @@ func Run(version string) error {
 			}
 			if now := time.Now(); runtime.GOOS == "darwin" && now.Sub(looked) >= 2*time.Second {
 				looked = now
-				room.see(lookAtTray(), hasText, now)
+				look := lookAtTray()
+				room.see(look, hasText, now)
+				if mover.due(st.MenuBarMove, look, room.state(hasText)) {
+					ok := moveTrayIntoSight()
+					log.Printf("menu bar icon on display %d: moved into sight: %v", room.at, ok)
+					trayMoved.Store(ok)
+					if ok {
+						room.see(lookAtTray(), hasText, time.Now()) // no longer hidden
+					}
+				}
 			}
 			if state := room.state(hasText); state != trayRoomState() {
 				log.Printf("menu bar icon on display %d: %s", room.at, cmp.Or(state, "shown"))

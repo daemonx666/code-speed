@@ -21,6 +21,15 @@ static NSWindow* trayWindow(void) {
 	return nil;
 }
 
+// screenInUse: behind the lock screen, or with the display asleep, no icon
+// shows, which says nothing about the room.
+static bool screenInUse(NSScreen* screen) {
+	if (CGDisplayIsAsleep([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue])) return false;
+	NSDictionary* session = [(NSDictionary*)CGSessionCopyCurrentDictionary() autorelease];
+	return session != nil && ![session[@"CGSSessionScreenIsLocked"] boolValue] &&
+		[session[(id)kCGSessionOnConsoleKey] boolValue];
+}
+
 // lookAtTray tells whether the app's menu bar icon shows, and how the
 // others in its row do. The window list gives places only; it needs no
 // permission.
@@ -28,7 +37,7 @@ static trayInfo lookAtTray(void) {
 	trayInfo t = {0};
 	NSWindow* mine = trayWindow();
 	NSScreen* screen = mine.screen;
-	if (mine == nil || screen == nil) return t;
+	if (mine == nil || screen == nil || !screenInUse(screen)) return t;
 	NSRect f = mine.frame;
 	double top = NSMaxY([NSScreen screens].firstObject.frame) - NSMaxY(f);
 	double edge = -1;
@@ -63,25 +72,31 @@ static trayInfo lookAtTray(void) {
 
 // moveTray gives the icon a place, in points from the screen's right edge,
 // as if the user had dragged it there: macOS keeps it under the item's
-// autosave name and reads it when the name is set.
-static void moveTray(double fromRight) {
+// autosave name and reads it when the name is set. Negative: no place of
+// its own. It returns the place the icon had.
+static double moveTray(double fromRight) {
 	NSWindow* w = trayWindow();
 	NSStatusItem* item = nil;
 	@try { item = [w valueForKey:@"statusItem"]; } @catch (NSException* e) {}
-	if (![item isKindOfClass:[NSStatusItem class]]) return;
+	if (![item isKindOfClass:[NSStatusItem class]]) return -1;
 	NSString* name = [[item.autosaveName copy] autorelease];
-	if (name.length == 0) return;
+	if (name.length == 0) return -1;
+	NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
+	NSString* key = [@"NSStatusItem Preferred Position " stringByAppendingString:name];
+	double before = [defaults objectForKey:key] != nil ? [defaults doubleForKey:key] : -1;
 	item.autosaveName = [name stringByAppendingString:@"-moving"];
-	[[NSUserDefaults standardUserDefaults] setDouble:fromRight
-		forKey:[@"NSStatusItem Preferred Position " stringByAppendingString:name]];
+	if (fromRight < 0) [defaults removeObjectForKey:key];
+	else [defaults setDouble:fromRight forKey:key];
 	item.autosaveName = name;
 	for (NSString* k in @[@"Preferred Position", @"Visible", @"VisibleCC"])
-		[[NSUserDefaults standardUserDefaults] removeObjectForKey:[NSString stringWithFormat:@"NSStatusItem %@ %@-moving", k, name]];
+		[defaults removeObjectForKey:[NSString stringWithFormat:@"NSStatusItem %@ %@-moving", k, name]];
+	return before;
 }
 */
 import "C"
 
 import (
+	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -98,16 +113,28 @@ func lookAtTray() trayLook {
 		Width: float64(t.width), Free: float64(t.free)}
 }
 
+var trayMoving sync.Mutex
+
 // moveTrayIntoSight puts the icon as far left as shows, so it pushes out
-// as few others as it can. Not on the main thread.
+// as few others as it can; where it shows nowhere, it goes back. Not on
+// the main thread.
 func moveTrayIntoSight() bool {
+	trayMoving.Lock()
+	defer trayMoving.Unlock()
 	t := trayInfo()
 	if t.visible {
 		return true
 	}
 	room, width := float64(t.room), float64(t.width)
-	for _, at := range []float64{room - width - 50, room * 0.6, room * 0.3} {
-		application.InvokeSync(func() { C.moveTray(C.double(max(at, 60))) })
+	move := func(at float64) (before float64) {
+		application.InvokeSync(func() { before = float64(C.moveTray(C.double(at))) })
+		return before
+	}
+	var before float64
+	for i, at := range []float64{room - width - 50, room * 0.6, room * 0.3} {
+		if was := move(max(at, 60)); i == 0 {
+			before = was
+		}
 		for range 6 {
 			time.Sleep(250 * time.Millisecond)
 			if trayInfo().visible {
@@ -115,5 +142,6 @@ func moveTrayIntoSight() bool {
 			}
 		}
 	}
+	move(before)
 	return false
 }

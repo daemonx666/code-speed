@@ -403,7 +403,7 @@ function renderMenuBarCustom(mode) {
 // renderMenuBarRoom says when macOS has no room for the icon's text, or
 // for the icon.
 function renderMenuBarRoom(status) {
-  const room = status?.room || "";
+  const room = status?.room === "hidden" ? "hidden" : status?.moved ? "moved" : status?.room || "";
   const box = $("menubar-room");
   box.hidden = !room;
   if (!room) return;
@@ -441,6 +441,8 @@ function renderFeatureSettings(st) {
   $("set-privacy").checked = !!st.privacy;
   $("set-privacy-shortcut").value = st.privacyShortcut || "";
   $("set-speed-titles").checked = !!st.speedTitles;
+  $("menubar-automove").hidden = !settingsView.menuBarMoves;
+  $("set-menubar-move").checked = !!st.menuBarMove;
   renderCardSettings(st);
 }
 
@@ -655,6 +657,7 @@ function startFeatures() {
   $("privacy-off").addEventListener("click", () => changeSetting({ privacy: false }));
   $("set-privacy").addEventListener("change", (e) => changeSetting({ privacy: e.target.checked }));
   $("set-privacy-shortcut").addEventListener("change", (e) => changeSetting({ privacyShortcut: e.target.value }));
+  $("set-menubar-move").addEventListener("change", (e) => changeSetting({ menuBarMove: e.target.checked }));
   $("set-speed-titles").addEventListener("change", (e) => changeSetting({ speedTitles: e.target.checked }));
   // a custom bar needs its readings before it is chosen: the app falls
   // back to the speed for one with none

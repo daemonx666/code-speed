@@ -8,7 +8,8 @@ import (
 // macOS drops the menu bar icons that don't fit, those beside a MacBook's
 // notch first, and says nothing. A trayRoom watches the app's own icon: a
 // dropped one first gives up its text, which is most of its width; still
-// dropped, the user is told once, and the settings offer to move it.
+// dropped, it is moved into sight once a run (trayMover); where that is off
+// or fails, the user is told once, and the settings offer to move it.
 
 // what the settings show about the icon (trayStatus.Room)
 const (
@@ -148,6 +149,23 @@ func (r *trayRoom) state(text bool) string {
 	}
 	return ""
 }
+
+// trayMover moves a hidden icon into sight by itself, once a run: an app
+// that tidies the menu bar, or the user, may want it hidden, and moving it
+// again and again would be a fight.
+type trayMover struct{ tried bool }
+
+// due says whether to move the icon now; the caller does.
+func (m *trayMover) due(on bool, l trayLook, state string) bool {
+	if !on || m.tried || !l.Bar || l.Visible || state != roomHidden {
+		return false
+	}
+	m.tried = true
+	return true
+}
+
+// trayMoved: the icon was moved by itself in this run, for the settings.
+var trayMoved atomic.Bool
 
 // trayRoomNow is the icon's state for the settings, "" when it shows as
 // chosen.

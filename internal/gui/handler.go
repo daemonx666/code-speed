@@ -119,6 +119,7 @@ type priceTable struct {
 type settingsView struct {
 	Settings        settings.Settings `json:"settings"`
 	ICloudSupported bool              `json:"iCloudSupported"`
+	MenuBarMoves    bool              `json:"menuBarMoves"` // MenuBarMove does something here
 	Sources         []sourceView      `json:"sources"`
 	DataDir         string            `json:"dataDir"`
 	// ClaudeBridge is the status-line bridge's state (claudebridge.Status*)
@@ -155,7 +156,7 @@ func allSources() []engine.SourceInfo {
 
 func settingsOf(s *service.Service) settingsView {
 	st := s.Settings()
-	v := settingsView{Settings: st, ICloudSupported: settings.ICloudSupported(), DataDir: appdir.Dir(), Version: s.Version,
+	v := settingsView{Settings: st, ICloudSupported: settings.ICloudSupported(), MenuBarMoves: runtime.GOOS == "darwin", DataDir: appdir.Dir(), Version: s.Version,
 		ClaudeBridge: claudebridge.Status(), CanBridge: s.HelperPath != "",
 		PluginDir: plugin.Dir(), Plugins: s.Plugins, PricesPath: appdir.CustomPrices(), PricesCount: s.PricesCount,
 		PricesMults: s.PricesMults, PricesMode: s.PricesMode}
@@ -229,7 +230,7 @@ func Handler(s *service.Service, quit func(), locale func(string)) http.Handler 
 			st := s.Settings()
 			language := Lang(st, r.Header.Get("Accept-Language"))
 			v.MenuBar = new(trayStatusOf(v.Snapshot, st, language))
-			v.MenuBar.Room = trayRoomState()
+			v.MenuBar.Room, v.MenuBar.Moved = trayRoomState(), trayMoved.Load()
 			if st.SpeedTitles && v.Snapshot.Live >= 0.5 {
 				v.Title = engine.Title(v.Snapshot.Live, language)
 			}
