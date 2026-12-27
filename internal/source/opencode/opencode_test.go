@@ -98,6 +98,9 @@ func TestV2Layout(t *testing.T) {
 		t.Errorf("main = %+v", main)
 	}
 	sub := s.Agents[path+"#ses_sub"]
+	if sub.SessionID != path+"#ses_sub" || sub.ParentSessionID != path+"#ses_main" {
+		t.Errorf("sub session ancestry = %+v", sub)
+	}
 	if sub.Phase != usage.Generating || sub.InFlightMs != at(30) || !sub.Subagent || sub.Project != "nebula" || sub.Context != 503 {
 		t.Errorf("sub = %+v", sub)
 	}

@@ -11,14 +11,16 @@ const (
 
 // AgentState is one log file's latest view of its agent.
 type AgentState struct {
-	Agent      string `json:"agent"`
-	Source     Source `json:"source"`
-	Project    string `json:"project,omitempty"`
-	Model      string `json:"model,omitempty"`
-	Subagent   bool   `json:"subagent,omitempty"`
-	Phase      Phase  `json:"phase"`
-	InFlightMs int64  `json:"inFlightMs,omitempty"` // when the request in flight started; 0 unless generating
-	LastLineMs int64  `json:"lastLineMs"`
+	Agent           string `json:"agent"`
+	SessionID       string `json:"-"` // stable identity within Source
+	ParentSessionID string `json:"-"` // explicit parent identity within Source
+	Source          Source `json:"source"`
+	Project         string `json:"project,omitempty"`
+	Model           string `json:"model,omitempty"`
+	Subagent        bool   `json:"subagent,omitempty"`
+	Phase           Phase  `json:"phase"`
+	InFlightMs      int64  `json:"inFlightMs,omitempty"` // when the request in flight started; 0 unless generating
+	LastLineMs      int64  `json:"lastLineMs"`
 	// Context is the session's context now: the input of its latest
 	// request, cache reads and writes included. ContextWindow is the
 	// model's limit, 0 when not known.

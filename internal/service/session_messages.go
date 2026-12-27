@@ -23,6 +23,7 @@ type sessionLog struct {
 	src          usage.Source
 	query        sessionQuery
 	detail       SessionDetail
+	state        usage.AgentState
 	cwd          string
 	first, last  int64
 	recognized   bool

@@ -5,6 +5,7 @@ package pi
 
 import (
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -53,12 +54,15 @@ type parser struct {
 
 func newParser(omp bool, path string, d *source.Dedup, sink source.Sink) *parser {
 	p := &parser{omp: omp, path: path, dedup: d, sink: sink, pending: map[string]bool{}}
-	p.st = usage.AgentState{Agent: path, Source: Pi, Phase: usage.Idle}
+	p.st = usage.AgentState{Agent: path, SessionID: path, Source: Pi, Phase: usage.Idle}
 	if omp {
 		p.st.Source = Omp
 		p.st.Subagent = ompSubagent(path)
 	} else {
 		p.st.Subagent = piSubagent(path)
+		if p.st.Subagent {
+			p.st.ParentSessionID = filepath.Dir(path) + ".jsonl"
+		}
 	}
 	return p
 }

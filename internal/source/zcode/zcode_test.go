@@ -74,6 +74,9 @@ func TestFixture(t *testing.T) {
 	if a := sink.Agents[sub]; !a.Subagent || a.Project != "quasar" {
 		t.Errorf("sub agent %+v", a)
 	}
+	if a := sink.Agents[sub]; a.SessionID != sub || a.ParentSessionID != main {
+		t.Errorf("sub session ancestry %+v", a)
+	}
 	if a := sink.Agents[main]; a.Subagent || a.Phase != usage.Idle {
 		t.Errorf("main agent %+v", a)
 	}

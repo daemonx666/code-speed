@@ -59,22 +59,40 @@ func (s *Service) CostSessions(ctx context.Context, q CostSessionQuery) ([]Sessi
 
 	responses := replay.CostSessionResponses(filter)
 	maps.Copy(responses, m.Engine.CostSessionResponses(filter))
+	states := sessionStatesByAgent(append(replay.SessionStates(), m.Engine.SessionStates()...))
+	groups := engine.NewSessionGroups(sessionStateList(states))
 	grouped := map[string][]engine.Request{}
-	states := map[string]usage.AgentState{}
+	roots := map[string]bool{}
 	for _, r := range responses {
+		root, ok := groups.Root(r.Agent)
+		if !ok {
+			continue
+		}
+		roots[root] = true
 		grouped[r.Agent] = append(grouped[r.Agent], engine.RequestOf(r, replay.Prices()))
-		if st := states[r.Agent]; r.EndMs >= st.LastLineMs {
-			states[r.Agent] = usage.AgentState{Source: r.Source, Project: r.Project, Model: r.Model, LastLineMs: r.EndMs}
+		if st := states[r.Agent]; st.LastLineMs <= r.EndMs {
+			st.Agent, st.Source, st.Project, st.Model, st.LastLineMs = r.Agent, r.Source, r.Project, r.Model, r.EndMs
+			states[r.Agent] = st
 		}
 	}
-	out := make([]SessionDetail, 0, len(grouped))
-	for id, requests := range grouped {
+	detail := func(id string) SessionDetail {
+		requests := grouped[id]
 		slices.SortFunc(requests, func(a, b engine.Request) int {
 			return cmp.Or(cmp.Compare(a.EndMs, b.EndMs), cmp.Compare(a.Key, b.Key))
 		})
-		session := summarize(id, states[id], requests)
-		if session.CostMicro > 0 {
-			out = append(out, SessionDetail{Session: session, Requests: requests, From: "attribution"})
+		return SessionDetail{Session: summarize(id, states[id], requests), Requests: requests, From: "attribution"}
+	}
+	out := make([]SessionDetail, 0, len(roots))
+	for root := range roots {
+		var children []SessionDetail
+		for _, id := range slices.Concat(groups.Aliases(root), groups.Members(root)) {
+			if len(grouped[id]) > 0 {
+				children = append(children, detail(id))
+			}
+		}
+		session := rollupSession(detail(root), children)
+		if session.Session.CostMicro > 0 {
+			out = append(out, session)
 		}
 	}
 	slices.SortFunc(out, func(a, b SessionDetail) int {

@@ -3,6 +3,7 @@ package source
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 
 	"github.com/tidwall/gjson"
@@ -31,9 +32,16 @@ type claude struct {
 const claudeOpenMax = 512
 
 func newClaude(path string, d *Dedup, sink Sink) *claude {
+	sessionID, parentID := "", ""
+	if filepath.IsAbs(path) {
+		sessionID = filepath.Clean(path)
+		if filepath.Base(filepath.Dir(path)) == "subagents" {
+			parentID = filepath.Dir(filepath.Dir(sessionID)) + ".jsonl"
+		}
+	}
 	return &claude{
 		path: path, dedup: d, sink: sink, open: map[string]*usage.Response{},
-		state: usage.AgentState{Agent: path, Source: usage.ClaudeCode, Phase: usage.Idle,
+		state: usage.AgentState{Agent: path, SessionID: sessionID, ParentSessionID: parentID, Source: usage.ClaudeCode, Phase: usage.Idle,
 			Subagent: HasPathDir(path, "subagents")},
 	}
 }

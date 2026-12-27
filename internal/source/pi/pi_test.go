@@ -13,6 +13,22 @@ import (
 	"github.com/daemonx666/code-speed/internal/usage"
 )
 
+func TestPiParentRequiresExistingSessionFile(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "session")
+	if err := os.WriteFile(parent+".jsonl", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	child := filepath.Join(parent, "agent.jsonl")
+	p := newParser(false, child, source.NewDedup(), sourcetest.NewSink())
+	if state := p.State(); !state.Subagent || state.SessionID != child || state.ParentSessionID != parent+".jsonl" {
+		t.Fatalf("child identity: %+v", state)
+	}
+	p = newParser(false, filepath.Join(parent+"-missing", "agent.jsonl"), source.NewDedup(), sourcetest.NewSink())
+	if state := p.State(); state.Subagent || state.ParentSessionID != "" {
+		t.Fatalf("missing session guessed as parent: %+v", state)
+	}
+}
+
 type expResp struct {
 	Key          string  `json:"key"`
 	StartMs      *int64  `json:"startMs"`

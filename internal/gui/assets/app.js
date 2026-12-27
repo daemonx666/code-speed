@@ -437,7 +437,7 @@ function renderOverviewGlance(s) {
   $("overview-quota-meta").textContent = meta;
 
   const active = (a) => a.phase === "generating" || a.phase === "tools";
-  const rows = (s.agents || []).filter((a) => shown(a.source))
+  const rows = (s.agents || []).filter((a) => !a.subagent && shown(a.source))
     .sort((a, b) => Number(active(b)) - Number(active(a)) || b.lastMs - a.lastMs).slice(0, 3);
   const key = JSON.stringify([LANG, NUMBERS, rows, rows.map((a) => cacheBadge(a, s.nowMs)?.key)]);
   if (overviewSessionsKey === key) return;
@@ -759,7 +759,9 @@ function renderSessions(s) {
   const box = $("session-groups");
   box.replaceChildren();
   const groups = {};
-  for (const a of s.agents || []) (groups[a.source] ||= []).push(a);
+  for (const a of s.agents || []) {
+    if (!a.subagent) (groups[a.source] ||= []).push(a);
+  }
   for (const [src, list] of byOrder(Object.entries(groups), (g) => g[0])) {
     const card = el("div", "card");
     const head = el("div", "group-head");
@@ -1229,6 +1231,9 @@ async function openSession(id, trigger, scopedDetail, messageHit) {
   $("sd-from").textContent = "";
   for (const key of ["tokens", "cost", "req", "speed"]) $("sd-" + key).textContent = "—";
   $("sd-requests").hidden = true;
+  $("sd-children").hidden = true;
+  $("sd-children").open = false;
+  $("sd-child-list").replaceChildren();
   $("sd-actions").hidden = true;
   for (const id of ["sd-export", "sd-project"]) $(id).disabled = false;
   sessionStatus();
@@ -1290,9 +1295,71 @@ function renderSessionDetail(d) {
   $("sd-actions").hidden = !d.transcript && !d.projectDir;
   sdRows = (d.requests || []).slice().reverse();
   sdAll = false;
+  const children = d.children || [];
+  const requestTitle = children.length ? "session.mainRequests" : "session.requests";
+  $("sd-requests-title").dataset.i18n = requestTitle;
+  $("sd-requests-title").textContent = t(requestTitle);
   $("sd-requests").hidden = sdRows.length === 0;
   drawSessionChart(d.requests || []);
   renderRequestRows();
+  renderSessionChildren(children);
+}
+
+function renderSessionChildren(children) {
+  const list = $("sd-child-list");
+  const openChildren = new Set([...list.querySelectorAll("details[open]")].map((node) => node.dataset.agent));
+  list.replaceChildren();
+  $("sd-children").hidden = !children.length;
+  $("sd-children-title").textContent = t("session.children", { n: children.length });
+  for (const [index, child] of children.entries()) {
+    const session = child.session;
+    const details = el("details", "session-child");
+    details.dataset.agent = session.agent;
+    const summary = el("summary");
+    summary.append(el("span", "session-child-name", t("session.childName", {
+      n: index + 1, model: session.model || session.label || "—",
+    })), el("span", "muted small session-child-totals", t("session.childTotals", {
+      requests: session.requests.toLocaleString(LANG),
+      tokens: tokens(session.input + session.output),
+      cost: usd(session.costMicro) + (session.unpriced ? "*" : ""),
+    })));
+    const span = el("p", "muted small", t("session.span", {
+      from: clock(session.firstMs, true), to: clock(session.lastMs, true),
+      d: duration(Math.max(0, session.lastMs - session.firstMs)),
+    }));
+    if (session.unpriced) span.append(" · " + t("unpriced", { n: session.unpriced }));
+    const content = el("div", "session-child-content");
+    content.append(span);
+    const requests = (child.requests || []).slice().reverse();
+    let rendered = false;
+    const render = () => {
+      if (rendered || !details.open) return;
+      rendered = true;
+      if (!requests.length) {
+        content.append(el("p", "muted small", t("session.childEmpty")));
+        return;
+      }
+      const table = el("table", "rows session-child-requests");
+      const more = el("button", "link small-link", t("table.more", { n: requests.length }));
+      more.type = "button";
+      more.hidden = requests.length <= 50;
+      let all = false;
+      renderRequestTable(table, requests.slice(0, 50), true);
+      more.addEventListener("click", () => {
+        all = !all;
+        renderRequestTable(table, all ? requests : requests.slice(0, 50), true);
+        more.textContent = all ? t("table.less") : t("table.more", { n: requests.length });
+        retip();
+      });
+      content.append(table, more);
+      retip();
+    };
+    details.addEventListener("toggle", render);
+    details.append(summary, content);
+    list.append(details);
+    details.open = openChildren.has(session.agent);
+    render();
+  }
 }
 
 function appendMessageRange(start, end, prepend = false) {
@@ -1455,23 +1522,29 @@ function requestTip(q) {
 }
 
 function renderRequestRows() {
-  const table = $("sd-rows");
+  renderRequestTable($("sd-rows"), sdAll ? sdRows : sdRows.slice(0, 50), sessionsRange !== "today");
+  const more = $("sd-more");
+  more.hidden = sdRows.length <= 50;
+  more.textContent = sdAll ? t("table.less") : t("table.more", { n: sdRows.length });
+}
+
+function renderRequestTable(table, requests, withDate) {
   table.replaceChildren();
   const head = el("tr");
-  for (const k of ["col.time", "col.in", "col.out", "col.speed", "col.ttft", "col.cost"]) head.append(el("th", "", t(k)));
+  for (const k of ["col.time", "col.in", "col.out", "col.speed", "col.ttft", "col.cost"]) {
+    const th = el("th", "", t(k));
+    th.scope = "col";
+    head.append(th);
+  }
   table.append(head);
-  const shown = sdAll ? sdRows : sdRows.slice(0, 50);
-  for (const q of shown) {
+  for (const q of requests) {
     const tr = el("tr");
-    tr.append(el("td", "", clock(q.endMs, sessionsRange !== "today")), el("td", "muted", tokens(q.input)), el("td", "", tokens(q.output)),
+    tr.append(el("td", "", clock(q.endMs, withDate)), el("td", "muted", tokens(q.input)), el("td", "", tokens(q.output)),
       el("td", "muted", speed(q.speed, false)), el("td", "muted", q.ttftMs ? (q.ttftMs / 1000).toFixed(1) + "s" : "—"),
       el("td", "", q.priced ? usd(q.costMicro) : "—"));
     tipText(tr, requestTip(q));
     table.append(tr);
   }
-  const more = $("sd-more");
-  more.hidden = sdRows.length <= 50;
-  more.textContent = sdAll ? t("table.less") : t("table.more", { n: sdRows.length });
 }
 
 // --- stats --------------------------------------------------------------------

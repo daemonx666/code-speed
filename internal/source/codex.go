@@ -90,15 +90,16 @@ type codexLine struct {
 		Model     string `json:"model"`
 		Effort    string `json:"effort"` // turn_context: the reasoning effort
 		// session_meta
-		ID            string          `json:"id"`
-		AgentPath     string          `json:"agent_path"`
-		ThreadSource  string          `json:"thread_source"`
-		ModelProvider string          `json:"model_provider"`
-		SubagentStart json.RawMessage `json:"subagent_history_start_ordinal"`
-		Source        json.RawMessage `json:"source"`
-		ResponseID    string          `json:"response_id"`
-		ThreadID      string          `json:"thread_id"`
-		TurnID        string          `json:"turn_id"`
+		ID             string          `json:"id"`
+		ParentThreadID string          `json:"parent_thread_id"`
+		AgentPath      string          `json:"agent_path"`
+		ThreadSource   string          `json:"thread_source"`
+		ModelProvider  string          `json:"model_provider"`
+		SubagentStart  json.RawMessage `json:"subagent_history_start_ordinal"`
+		Source         json.RawMessage `json:"source"`
+		ResponseID     string          `json:"response_id"`
+		ThreadID       string          `json:"thread_id"`
+		TurnID         string          `json:"turn_id"`
 		// thread_settings_applied
 		ThreadSettings *struct {
 			ServiceTier *string `json:"service_tier"`
@@ -210,6 +211,17 @@ func (c *codex) Line(b []byte) {
 			c.myAgentPath = "/root"
 		}
 		c.state.Subagent = p.ThreadSource == "subagent" || strings.Contains(string(p.Source), `"subagent"`)
+		c.state.SessionID = p.ID
+		parent := p.ParentThreadID
+		spawnParent := gjson.GetBytes(p.Source, "subagent.thread_spawn.parent_thread_id").String()
+		if spawnParent != "" {
+			parent = spawnParent
+		}
+		// A normal fork may reference an earlier thread without being a
+		// delegated agent. Only explicit delegation establishes a parent.
+		if c.state.Subagent && parent != "" && parent != p.ID {
+			c.state.ParentSessionID = parent
+		}
 		c.scripted = string(p.Source) == `"exec"`
 		c.threadID = p.ID
 		c.provider = p.ModelProvider

@@ -74,24 +74,36 @@ func (e *Engine) Sessions(sinceMs int64) []Session {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	by := map[string]*Session{}
+	states := e.sessionStatesLocked()
+	groups := NewSessionGroups(states)
+	metadata := map[string]usage.AgentState{}
+	for _, st := range states {
+		metadata[st.Agent] = st
+	}
+	latestOwn := map[string]int64{}
 	for _, en := range e.known {
 		r := en.r
 		if r.EndMs < sinceMs {
 			continue
 		}
-		s := by[r.Agent]
+		root, ok := groups.Root(r.Agent)
+		if !ok {
+			continue
+		}
+		s := by[root]
 		if s == nil {
-			s = &Session{Agent: r.Agent, Source: r.Source, Label: r.Source.Label(), Project: r.Project,
+			s = &Session{Agent: root, Source: r.Source, Label: r.Source.Label(),
 				FirstMs: r.EndMs, LastMs: r.EndMs, Phase: usage.Idle}
-			by[r.Agent] = s
+			by[root] = s
 		}
 		s.Agg.apply(en, 1)
 		if r.StartMs > 0 && r.StartMs < s.FirstMs {
 			s.FirstMs = r.StartMs
 		}
 		s.FirstMs = min(s.FirstMs, r.EndMs)
-		if r.EndMs >= s.LastMs {
-			s.LastMs = r.EndMs
+		s.LastMs = max(s.LastMs, r.EndMs)
+		if r.Agent == root && r.EndMs >= latestOwn[root] {
+			latestOwn[root] = r.EndMs
 			if r.Model != "" {
 				s.Model = r.Model
 			}
@@ -102,33 +114,60 @@ func (e *Engine) Sessions(sinceMs int64) []Session {
 	}
 	out := make([]Session, 0, len(by))
 	for _, s := range by {
-		if a, ok := e.agents[s.Agent]; ok {
-			s.Phase, s.Subagent = a.Phase, a.Subagent
+		if a, ok := metadata[s.Agent]; ok {
+			s.Phase = a.Phase
+			if s.Phase == "" {
+				s.Phase = usage.Idle
+			}
 			s.Context, s.ContextWindow = a.Context, a.ContextWindow
 			s.LastMs = max(s.LastMs, a.LastLineMs)
 			if a.Project != "" {
 				s.Project = a.Project
 			}
+			if a.Model != "" {
+				s.Model = a.Model
+			}
 		}
 		s.AvgSpeed = s.Agg.AvgSpeed()
 		out = append(out, *s)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].LastMs > out[j].LastMs })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].LastMs == out[j].LastMs {
+			return out[i].Agent < out[j].Agent
+		}
+		return out[i].LastMs > out[j].LastMs
+	})
 	return out
 }
 
 // SessionRequests lists a session's replies the engine holds, oldest
 // first.
 func (e *Engine) SessionRequests(agent string) []Request {
+	return e.SessionRequestsFor([]string{agent})[agent]
+}
+
+// SessionRequestsFor collects physical session replies in a single pass. Keys
+// retain their existing deduplication semantics across parent and child logs.
+func (e *Engine) SessionRequestsFor(agents []string) map[string][]Request {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	var out []Request
+	out := make(map[string][]Request, len(agents))
+	for _, agent := range agents {
+		out[agent] = nil
+	}
 	for _, en := range e.known {
-		if en.r.Agent == agent {
-			out = append(out, RequestOf(en.r, e.prices))
+		if _, ok := out[en.r.Agent]; ok {
+			out[en.r.Agent] = append(out[en.r.Agent], RequestOf(en.r, e.prices))
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].EndMs < out[j].EndMs })
+	for _, requests := range out {
+		sort.Slice(requests, func(i, j int) bool {
+			if requests[i].EndMs == requests[j].EndMs {
+				return requests[i].Key < requests[j].Key
+			}
+			return requests[i].EndMs < requests[j].EndMs
+		})
+	}
 	return out
 }
 
@@ -137,5 +176,10 @@ func (e *Engine) SessionState(agent string) (usage.AgentState, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	a, ok := e.agents[agent]
+	if !ok {
+		a, ok = e.sessionStates[agent]
+		a.Phase, a.InFlightMs = usage.Idle, 0
+		a.Context, a.ContextWindow = 0, 0
+	}
 	return a, ok
 }

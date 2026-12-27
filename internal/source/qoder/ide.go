@@ -78,6 +78,7 @@ type session struct {
 	cwd      string
 	project  string
 	subagent bool
+	parentID string
 }
 
 type agent struct {
@@ -396,10 +397,15 @@ func (d *database) read(ctx context.Context, floor int64, earlier []*database, d
 	}
 	for sid := range touched {
 		ag := d.agents[sid]
-		sink.Agent(usage.AgentState{
+		state := usage.AgentState{
 			Agent: ag.id, Source: Qoder, Project: ag.sess.project, Model: ag.model, Subagent: ag.sess.subagent,
-			Phase: ag.phase, InFlightMs: ag.inFlight, LastLineMs: ag.last, Context: ag.ctx, ContextWindow: ag.win,
-		})
+			SessionID: ag.id,
+			Phase:     ag.phase, InFlightMs: ag.inFlight, LastLineMs: ag.last, Context: ag.ctx, ContextWindow: ag.win,
+		}
+		if ag.sess.subagent {
+			state.ParentSessionID = d.path + "#" + ag.sess.parentID
+		}
+		sink.Agent(state)
 	}
 	return nil
 }
@@ -549,7 +555,7 @@ func (d *database) agentFor(ctx context.Context, sid string, earlier []*database
 		project = sid
 	}
 	ag := &agent{id: d.path + "#" + sid, phase: usage.Idle,
-		sess: session{cwd: cwd, project: project, subagent: strings.TrimSpace(parent.String) != ""}}
+		sess: session{cwd: cwd, project: project, subagent: strings.TrimSpace(parent.String) != "", parentID: strings.TrimSpace(parent.String)}}
 	d.agents[sid] = ag
 	return ag, nil
 }

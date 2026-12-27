@@ -237,6 +237,8 @@ func (e *Engine) Forget(src usage.Source) {
 	defer e.mu.Unlock()
 	e.archiveVersion++
 	delete(e.closed, src)
+	maps.DeleteFunc(e.agents, func(_ string, st usage.AgentState) bool { return st.Source == src })
+	maps.DeleteFunc(e.sessionStates, func(_ string, st usage.AgentState) bool { return st.Source == src })
 	e.checkpoint = slices.DeleteFunc(e.checkpoint, func(saved checkpointEntry) bool { return saved.Response.Source == src })
 	maps.DeleteFunc(e.openUsage, func(_ string, en *entry) bool { return en.r.Source == src })
 	for _, d := range e.days {

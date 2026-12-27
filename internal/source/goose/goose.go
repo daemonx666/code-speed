@@ -88,6 +88,7 @@ func DBPath() string {
 type sessMeta struct {
 	dir, model string
 	parent     bool
+	parentID   string
 }
 
 type poller struct {
@@ -250,9 +251,10 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 	for _, r := range got {
 		p.hw = max(p.hw, r.id)
 		m := sessMeta{
-			dir:    r.dir.String,
-			model:  gjson.Get(r.modelCfg.String, "model_name").String(),
-			parent: r.parent.Valid && r.parent.String != "",
+			dir:      r.dir.String,
+			model:    gjson.Get(r.modelCfg.String, "model_name").String(),
+			parent:   r.parent.Valid && r.parent.String != "",
+			parentID: r.parent.String,
 		}
 		resp, ok := response(r.id, r.session, r.msgID.String, r.created.Int64, r.meta.String, m, path)
 		if !ok {
@@ -260,6 +262,7 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 		}
 		st := usage.AgentState{
 			Agent:      resp.Agent,
+			SessionID:  resp.Agent,
 			Source:     Goose,
 			Project:    resp.Project,
 			Model:      resp.Model,
@@ -267,6 +270,9 @@ func (p *poller) Poll(ctx context.Context, since, now time.Time, d *source.Dedup
 			Phase:      usage.Idle,
 			LastLineMs: resp.EndMs,
 			Context:    resp.Input,
+		}
+		if m.parent {
+			st.ParentSessionID = path + "#" + m.parentID
 		}
 		touched[r.session] = st
 		if first && resp.EndMs < since.UnixMilli() {

@@ -121,7 +121,7 @@ func TestMappingAndSpeed(t *testing.T) {
 		main.LastLineMs != ms("2026-11-14T09:03:00Z") || main.Context != 4000 || main.Phase != "idle" {
 		t.Fatalf("state %+v", main)
 	}
-	if sa := s.Agents[sub.Agent]; !sa.Subagent || sa.Context != 3000 {
+	if sa := s.Agents[sub.Agent]; !sa.Subagent || sa.Context != 3000 || sa.SessionID != sub.Agent || sa.ParentSessionID != r.Agent {
 		t.Fatalf("sub state %+v", sa)
 	}
 }

@@ -60,14 +60,63 @@ func absoluteRoot(root source.Root) (source.Root, error) {
 // SearchSessions reads matching local logs independently of the live meter and
 // archive, so sealed days remain searchable after a restart.
 func (s *Service) SearchSessions(ctx context.Context, params SessionSearch) ([]engine.Session, error) {
-	out := []engine.Session{}
+	m := s.Monitor()
+	states := sessionStatesByAgent(s.sessionStates(m))
+	details := map[string]SessionDetail{}
+	matched := map[string]bool{}
+	var observed []usage.AgentState
 	err := s.walkSessionSearch(ctx, params, false, func(log *sessionLog) {
-		out = append(out, log.detail.Session)
+		id := log.detail.Session.Agent
+		states[id] = log.state
+		observed = append(observed, log.state)
+		details[id] = log.detail
+		if log.matches() {
+			matched[id] = true
+		}
 	})
+	if err != nil {
+		return nil, err
+	}
+	groups := engine.NewSessionGroups(sessionStateList(states))
+	rootSet := map[string]bool{}
+	for id := range matched {
+		if root, ok := groups.Root(id); ok {
+			rootSet[root] = true
+		}
+	}
+	out := []engine.Session{}
+	for root := range rootSet {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		main, ok := details[root]
+		if !ok {
+			log, err := s.localSession(ctx, root, false)
+			if err != nil {
+				continue
+			}
+			main = log.detail
+		}
+		var children []SessionDetail
+		for _, id := range slices.Concat(groups.Aliases(root), groups.Members(root)) {
+			if child, ok := details[id]; ok {
+				children = append(children, child)
+			}
+		}
+		out = append(out, rollupSession(main, children).Session)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.mon == m {
+		s.sessionSearchIndex = &sessionSearchIndex{monitor: m, states: observed}
+	}
+	s.mu.Unlock()
 	slices.SortFunc(out, func(a, b engine.Session) int {
 		return cmp.Or(cmp.Compare(b.LastMs, a.LastMs), cmp.Compare(a.Agent, b.Agent))
 	})
-	return out, err
+	return out, nil
 }
 
 func (s *Service) walkSessionSearch(ctx context.Context, params SessionSearch, messages bool, visit func(*sessionLog)) error {
@@ -106,7 +155,7 @@ func (s *Service) walkSessionSearch(ctx context.Context, params SessionSearch, m
 				continue
 			}
 			seen[f.Path] = true
-			if log.matches() {
+			if !messages || log.matches() {
 				visit(log)
 			}
 		}
@@ -172,6 +221,7 @@ func readSessionLog(ctx context.Context, root source.Root, path string, query se
 	session.LastMs = max(session.LastMs, log.last)
 	log.detail = SessionDetail{Session: session, Requests: requests, From: "log",
 		Transcript: log.hasText}
+	log.state = st
 	return &log, nil
 }
 

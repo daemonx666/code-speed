@@ -66,8 +66,12 @@ type parser struct {
 
 func newParser(path string, d *source.Dedup, sink source.Sink) *parser {
 	id := filepath.Base(filepath.Dir(path))
+	parent := ""
+	if id != "main" && filepath.Base(filepath.Dir(filepath.Dir(path))) == "agents" && filepath.Base(path) == "wire.jsonl" {
+		parent = filepath.Join(filepath.Dir(filepath.Dir(path)), "main", "wire.jsonl")
+	}
 	return &parser{path: path, dedup: d, sink: sink, open: map[string]usage.Response{},
-		state: usage.AgentState{Agent: path, Source: Source, Phase: usage.Idle, Subagent: id != "main"}}
+		state: usage.AgentState{Agent: path, SessionID: path, ParentSessionID: parent, Source: Source, Phase: usage.Idle, Subagent: id != "main"}}
 }
 
 func (p *parser) State() usage.AgentState { return p.state }

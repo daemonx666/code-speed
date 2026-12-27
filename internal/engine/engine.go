@@ -69,11 +69,13 @@ type Engine struct {
 	splitRead bool
 	// reads is how far the agents' records have been read, nil when nobody
 	// tells (see TrackReads)
-	reads        *reads
-	agents       map[string]usage.AgentState
-	quotas       map[usage.Source]usage.Quota
-	quotaHistory quotaHistory
-	last         *entry // the newest measured response
+	reads          *reads
+	agents         map[string]usage.AgentState
+	sessionStates  map[string]usage.AgentState // parent links outlive the live activity window
+	sessionPruneAt int64
+	quotas         map[usage.Source]usage.Quota
+	quotaHistory   quotaHistory
+	last           *entry // the newest measured response
 }
 
 // New returns an engine pricing with table and counting days in loc.
@@ -164,6 +166,10 @@ func (e *Engine) Agent(s usage.AgentState) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.agents[s.Agent] = s
+	if e.sessionStates == nil {
+		e.sessionStates = map[string]usage.AgentState{}
+	}
+	e.sessionStates[s.Agent] = s
 }
 
 // prune drops what fell out of the windows. Called with mu held.
@@ -182,6 +188,12 @@ func (e *Engine) prune(nowMs int64) {
 		if a.LastLineMs < nowMs-24*3600_000 {
 			delete(e.agents, k)
 		}
+	}
+	// Snapshot runs once a second. The session index only needs periodic
+	// pruning, which scans the retained requests and their ancestors.
+	if nowMs >= e.sessionPruneAt {
+		e.pruneSessionStates(nowMs)
+		e.sessionPruneAt = nowMs + 60_000
 	}
 }
 

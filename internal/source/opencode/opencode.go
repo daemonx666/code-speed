@@ -60,9 +60,10 @@ var layouts = []layout{
 }
 
 type sessMeta struct {
-	dir     string
-	parent  bool
-	created int64
+	dir      string
+	parent   bool
+	parentID string
+	created  int64
 }
 
 type poller struct {
@@ -177,7 +178,7 @@ func (p *poller) meta(l layout, id string) sessMeta {
 	var parent sql.NullString
 	var created sql.NullInt64
 	err := p.db.QueryRow(`SELECT directory, parent_id, time_created FROM `+l.sessions+` WHERE id = ?`, id).Scan(&dir, &parent, &created)
-	m := sessMeta{dir: dir.String, parent: parent.Valid && parent.String != "", created: created.Int64}
+	m := sessMeta{dir: dir.String, parent: parent.Valid && parent.String != "", parentID: parent.String, created: created.Int64}
 	if err == nil {
 		p.sess[key] = m // an unknown session is asked again next time
 	}
@@ -354,11 +355,15 @@ func (p *poller) response(l layout, r msgRow, m sessMeta, path string) (usage.Re
 func (p *poller) state(ctx context.Context, l layout, sid string, now int64, path string, sink source.Sink) error {
 	m := p.meta(l, sid)
 	st := usage.AgentState{
-		Agent:    agentID(path, sid),
-		Source:   OpenCode,
-		Project:  source.Project(m.dir),
-		Subagent: m.parent,
-		Phase:    usage.Idle,
+		Agent:     agentID(path, sid),
+		SessionID: agentID(path, sid),
+		Source:    OpenCode,
+		Project:   source.Project(m.dir),
+		Subagent:  m.parent,
+		Phase:     usage.Idle,
+	}
+	if m.parent {
+		st.ParentSessionID = agentID(path, m.parentID)
 	}
 	var last sql.NullInt64
 	if err := p.db.QueryRowContext(ctx, `SELECT MAX(time_updated) FROM `+l.messages+` WHERE session_id = ?`, sid).Scan(&last); err != nil {

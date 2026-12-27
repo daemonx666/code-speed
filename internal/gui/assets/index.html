@@ -332,11 +332,15 @@
         <button id="sd-message-more" class="link small-link" type="button" hidden></button>
       </div>
       <div id="sd-requests" class="card" hidden>
-        <h2 data-i18n="session.requests"></h2>
+        <h2 id="sd-requests-title" data-i18n="session.requests"></h2>
         <svg id="sd-chart" class="sd-chart" viewBox="0 0 360 60" preserveAspectRatio="none" aria-hidden="true"></svg>
         <table class="rows" id="sd-rows"></table>
         <button id="sd-more" class="link small-link" type="button" hidden></button>
       </div>
+      <details id="sd-children" class="card session-children" hidden>
+        <summary id="sd-children-title"></summary>
+        <div id="sd-child-list"></div>
+      </details>
     </div>
   </section>
 

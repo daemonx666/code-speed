@@ -56,8 +56,9 @@ var needed = map[string][]string{
 }
 
 type sessMeta struct {
-	dir    string
-	parent bool
+	dir      string
+	parent   bool
+	parentID string
 }
 
 type poller struct {
@@ -234,7 +235,7 @@ func (p *poller) meta(id string) sessMeta {
 	}
 	var dir, parent sql.NullString
 	err := p.db.QueryRow(`SELECT directory, parent_id FROM session WHERE id = ?`, id).Scan(&dir, &parent)
-	m := sessMeta{dir: dir.String, parent: parent.String != ""}
+	m := sessMeta{dir: dir.String, parent: parent.String != "", parentID: parent.String}
 	if err == nil {
 		p.sess[id] = m
 	}
@@ -356,7 +357,11 @@ func (p *poller) state(ctx context.Context, sid, path string, sink source.Sink) 
 	m := p.meta(sid)
 	st := usage.AgentState{
 		Agent: agentID(path, sid), Source: ZCode, Project: source.Project(m.dir),
-		Subagent: m.parent, Model: p.model[sid], Context: p.ctx[sid], Phase: usage.Idle,
+		SessionID: agentID(path, sid),
+		Subagent:  m.parent, Model: p.model[sid], Context: p.ctx[sid], Phase: usage.Idle,
+	}
+	if m.parent {
+		st.ParentSessionID = agentID(path, m.parentID)
 	}
 	var upd, maxDone, runStart sql.NullInt64
 	_ = p.db.QueryRowContext(ctx, `SELECT time_updated FROM session WHERE id = ?`, sid).Scan(&upd)

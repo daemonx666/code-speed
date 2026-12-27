@@ -437,6 +437,17 @@ input[type="number"]:focus-visible { outline: 2px solid var(--accent); outline-o
 .sd-chart { width: 100%; height: 60px; display: block; margin-bottom: 6px; }
 #sd-rows td, #sd-rows th { font-size: 11px; }
 #sd-rows td:first-child { max-width: 70px; }
+.session-children > summary, .session-child > summary { cursor: pointer; font-size: 12px; }
+.session-children > summary:focus-visible, .session-child > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.session-children > summary { font-weight: 650; }
+.session-child { border-top: 1px solid var(--line); padding-block: 9px; }
+.session-child:first-child { margin-top: 10px; }
+.session-child:last-child { padding-bottom: 0; }
+.session-child-name { overflow-wrap: anywhere; }
+.session-child-totals { display: block; margin-top: 3px; line-height: 1.5; }
+.session-child-content { overflow-x: auto; }
+.session-child-requests td, .session-child-requests th { font-size: 11px; }
+.session-child-requests td:first-child { max-width: 70px; }
 
 /* reminders, budget, settings */
 .alert-list { list-style: none; margin: 0; padding: 0; }

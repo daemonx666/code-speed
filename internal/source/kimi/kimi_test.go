@@ -57,6 +57,9 @@ func TestFixtures(t *testing.T) {
 	if main.State().Subagent || !child.State().Subagent || cp.State().Subagent || old.State().Subagent {
 		t.Error("subagent flags")
 	}
+	if child.State().SessionID != child.path || child.State().ParentSessionID != main.path || main.State().ParentSessionID != "" {
+		t.Errorf("session parents: main=%+v, child=%+v", main.State(), child.State())
+	}
 	if main.State().Phase != usage.Idle || main.State().Project != "nova" {
 		t.Errorf("%+v", main.State())
 	}

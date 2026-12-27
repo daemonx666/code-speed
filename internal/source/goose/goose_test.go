@@ -101,7 +101,7 @@ func TestPoll(t *testing.T) {
 	if len(s.Resp) != 4 {
 		t.Fatalf("got %d responses", len(s.Resp))
 	}
-	if a := s.Agents[path+"#s2"]; !a.Subagent {
+	if a := s.Agents[path+"#s2"]; !a.Subagent || a.SessionID != path+"#s2" || a.ParentSessionID != path+"#s1" {
 		t.Fatalf("s2 not subagent: %+v", a)
 	}
 	if a := s.Agents[path+"#s1"]; a.Subagent || a.Model == "" {

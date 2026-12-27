@@ -340,6 +340,7 @@ func (p *poller) read(ctx context.Context, since int64, path string, d *source.D
 		if !seen || resp.EndMs >= st.LastLineMs {
 			st = usage.AgentState{
 				Agent:      resp.Agent,
+				SessionID:  resp.Agent,
 				Source:     Copilot,
 				Project:    resp.Project,
 				Model:      resp.Model,
@@ -347,6 +348,9 @@ func (p *poller) read(ctx context.Context, since int64, path string, d *source.D
 				Phase:      usage.Idle,
 				LastLineMs: resp.EndMs,
 				Context:    resp.Input,
+			}
+			if r.agent != "" {
+				st.ParentSessionID = agentID(path, r.session, "")
 			}
 			states[resp.Agent] = st
 		}

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"os"
+	"slices"
 	"sort"
 
 	"github.com/daemonx666/code-speed/internal/engine"
@@ -14,12 +15,20 @@ import (
 type SessionDetail struct {
 	Session    engine.Session   `json:"session"`
 	Requests   []engine.Request `json:"requests"`
+	Children   []SessionChild   `json:"children,omitempty"`
 	Transcript bool             `json:"transcript,omitzero"`
 	ProjectDir bool             `json:"projectDir,omitzero"`
 	// From says where the requests came from: "log" (the session's log
 	// read again, its whole history) or "memory" (what code-speed read
 	// since it started, for agents kept in databases)
 	From string `json:"from"`
+}
+
+// SessionChild keeps the child's own request details separate from the
+// parent's rows. Its totals are already included in the parent's summary.
+type SessionChild struct {
+	Session  engine.Session   `json:"session"`
+	Requests []engine.Request `json:"requests"`
 }
 
 // collector keeps the responses a parser reports.
@@ -37,17 +46,54 @@ func (c *collector) Response(r usage.Response) {
 func (c *collector) Quota(usage.Quota)      {}
 func (c *collector) Agent(usage.AgentState) {}
 
-// Session returns detail from a configured session log or the live engine.
+// Session reads the selected session and folds resolved descendants into a
+// root's totals. Direct message links can still open a resolved child.
 func (s *Service) Session(ctx context.Context, agent string) (SessionDetail, bool) {
+	m := s.Monitor()
+	e := m.Engine
+	states := sessionStatesByAgent(s.sessionStates(m))
+	rq := e.SessionRequests(agent)
+	main, state, ok := s.readSessionDetail(ctx, e, agent, states[agent], rq)
+	if !ok {
+		return SessionDetail{}, false
+	}
+	agent = main.Session.Agent
+	if state.Agent != "" {
+		states[agent] = state
+	}
+	groups := engine.NewSessionGroups(sessionStateList(states))
+	root, resolved := groups.Root(agent)
+	if !resolved {
+		return SessionDetail{}, false
+	}
+	if root != agent {
+		return main, true
+	}
+	children := slices.Concat(groups.Aliases(root), groups.Members(root))
+	if len(children) == 0 {
+		return main, true
+	}
+	fallback := e.SessionRequestsFor(children)
+	details := make([]SessionDetail, 0, len(children))
+	for _, id := range children {
+		if ctx.Err() != nil {
+			return SessionDetail{}, false
+		}
+		d, _, ok := s.readSessionDetail(ctx, e, id, states[id], fallback[id])
+		if ok {
+			details = append(details, d)
+		}
+	}
+	return rollupSession(main, details), true
+}
+
+func (s *Service) readSessionDetail(ctx context.Context, e *engine.Engine, agent string, st usage.AgentState, mem []engine.Request) (SessionDetail, usage.AgentState, bool) {
 	if log, err := s.localSession(ctx, agent, false); err == nil {
 		log.detail.ProjectDir = localProjectDir(log.cwd)
-		return log.detail, true
+		return log.detail, log.state, true
 	}
-	e := s.Monitor().Engine
-	st, known := e.SessionState(agent)
-	mem := e.SessionRequests(agent)
-	if !known && len(mem) == 0 {
-		return SessionDetail{}, false
+	if st.Agent == "" && len(mem) == 0 {
+		return SessionDetail{}, usage.AgentState{}, false
 	}
 	d := SessionDetail{From: "memory", Requests: mem}
 	src := st.Source
@@ -66,7 +112,7 @@ func (s *Service) Session(ctx context.Context, agent string) (SessionDetail, boo
 	}
 	sort.Slice(d.Requests, func(i, j int) bool { return d.Requests[i].EndMs < d.Requests[j].EndMs })
 	d.Session = summarize(agent, st, d.Requests)
-	return d, true
+	return d, st, true
 }
 
 // summarize totals a session's requests.
